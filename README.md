@@ -148,16 +148,18 @@ cd ~/Documents/godot/godot-bin
 # 1. Clear out Intel Mesa targets from the loader scope completely
 export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json
 
-# 2. Enforce standard XR & Python variables
-export XR_RUNTIME_JSON=$HOME/Documents/godot/godot-bin/openxr_wivrn.json
+# 2. Select the current WiVRn Flatpak OpenXR runtime manifest
+export XR_RUNTIME_JSON="$(flatpak info --show-location io.github.wivrn.wivrn)/files/share/openxr/1/openxr_wivrn.json"
+
+# 3. Set Python path
 export PYTHONPATH=~/miniconda3/envs/pyvr/lib/python3.10/site-packages:$PYTHONPATH
 
-# 3. Apply standard PRIME hardware parameters
+# 4. Apply standard PRIME hardware parameters
 export __NV_PRIME_RENDER_OFFLOAD=1
 export __NV_PRIME_RENDER_OFFLOAD_PROVIDER=NVIDIA-G0
 export __GLX_VENDOR_LIBRARY_NAME=nvidia
 
-# 4. Open the editor; press F5 to run the project
+# 5. Open the editor; press F5 to run the project
 ./Godot_v4.7-stable_linux.x86_64 -e --path ~/Documents/godot/hello-world/
 ```
 
@@ -167,14 +169,16 @@ Or run directly without the editor:
 cd ~/Documents/godot/godot-bin
 
 export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json
+export XR_RUNTIME_JSON="$(flatpak info --show-location io.github.wivrn.wivrn)/files/share/openxr/1/openxr_wivrn.json"
 export __NV_PRIME_RENDER_OFFLOAD=1
 export __NV_PRIME_RENDER_OFFLOAD_PROVIDER=NVIDIA-G0
 export __GLX_VENDOR_LIBRARY_NAME=nvidia
 export CUDA_CACHE_DISABLE=0
-export XR_RUNTIME_JSON=$HOME/Documents/godot/godot-bin/openxr_wivrn.json
 
 ./Godot_v4.7-stable_linux.x86_64 --path ~/Documents/godot/hello-world/ --xr-mode on --rendering-method forward_plus
 ```
+
+Do not point `XR_RUNTIME_JSON` at the copied manifest in the Godot directory; its bundled runtime library may not match the running WiVRn service. The command above selects the manifest installed by the current WiVRn Flatpak. If `flatpak info` fails, check that WiVRn is installed for the same user/system scope and use its installed `share/openxr/1/openxr_wivrn.json` path.
 
 ### Optional: enable runner statistics
 
