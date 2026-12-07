@@ -427,6 +427,35 @@ def test_arm_mapper_rejects_invalid_camera_yaw_without_mutating_state(camera_yaw
     assert mapper._bend_branch == before_branch
 
 
+def test_controller_mapper_recenters_all_neutrals_on_menu_button_rising_edge():
+    mapper = ControllerToConfiguration(RobotLimits.default().virtual_cs)
+
+    initial = frame(
+        left=(0.1, 0.0, 0.0), right=(-0.1, 0.0, 0.0),
+        yaw=0.1, pitch=0.2,
+        left_orientation=controller_roll(0.1),
+        right_orientation=controller_roll(-0.1),
+    )
+    mapper.update(initial)
+
+    shifted = frame(
+        left=(0.2, -0.1, 0.05), right=(0.0, 0.1, 0.10),
+        yaw=0.3, pitch=0.4,
+        left_orientation=controller_roll(0.3),
+        right_orientation=controller_roll(0.2),
+    )
+    for state in (shifted["left"], shifted["right"]):
+        state["buttons"] = {"menu_button": True}
+
+    recentered = mapper.update(shifted)
+    assert recentered[QP_ORDER.index("EBH")] == 0.0
+    assert recentered[QP_ORDER.index("EBV")] == 0.0
+
+    # Holding the button must not recenter repeatedly.
+    held = mapper.update(shifted)
+    np.testing.assert_array_equal(held, recentered)
+
+
 def test_arm_mapper_does_not_commit_right_hand_when_left_hand_is_invalid():
     mapper = ArmInputMapper(RobotLimits.default().virtual_cs)
     mapper.update(frame(), camera_yaw=0.0)

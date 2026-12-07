@@ -53,11 +53,42 @@ class ControllerToConfiguration:
         self._limits = limits
         self._arm_mapper = ArmInputMapper(limits)
         self._camera_mapper = CameraInputMapper(limits)
+        self._menu_button_pressed = False
+        self._recenter_count = 0
+
+    @property
+    def recenter_count(self) -> int:
+        return self._recenter_count
+
+    def recenter(self, payload: Mapping) -> None:
+        """Set both controllers and the head to their current poses as neutral."""
+        if not isinstance(payload, Mapping):
+            raise ValueError("input payload must be an object")
+        self._arm_mapper.recenter(payload)
+        camera = payload.get("camera", {})
+        self._camera_mapper.recenter(camera)
+
+    def reset(self) -> None:
+        """Clear all captured neutral poses."""
+        self._arm_mapper.reset()
+        self._camera_mapper.reset()
 
     def update(self, payload: Mapping) -> np.ndarray:
         """Return a fresh, finite q vector in the project's QP order."""
         if not isinstance(payload, Mapping):
             raise ValueError("input payload must be an object")
+
+        menu_pressed = False
+        for hand in ("left", "right"):
+            state = payload.get(hand)
+            if isinstance(state, Mapping):
+                buttons = state.get("buttons")
+                if isinstance(buttons, Mapping):
+                    menu_pressed = menu_pressed or bool(buttons.get("menu_button", False))
+        if menu_pressed and not self._menu_button_pressed:
+            self.recenter(payload)
+            self._recenter_count += 1
+        self._menu_button_pressed = menu_pressed
 
         camera_values = self._camera_mapper.update(payload.get("camera", {}))
         arm_values = self._arm_mapper.update(

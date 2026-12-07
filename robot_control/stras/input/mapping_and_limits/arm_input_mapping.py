@@ -123,3 +123,32 @@ class ArmInputMapper:
         self._hand_neutral_orientation.update(pending_neutral_orientation)
         self._bend_branch.update(pending_branch)
         return values
+
+    def reset(self) -> None:
+        """Clear all captured hand poses; the next update captures new ones."""
+        self._hand_neutral = {"left": None, "right": None}
+        self._hand_neutral_orientation = {"left": None, "right": None}
+        self._bend_branch = {"left": None, "right": None}
+
+    def recenter(self, payload: Mapping) -> None:
+        """Capture the current pose of every connected hand as neutral."""
+        if not isinstance(payload, Mapping):
+            raise ValueError("input payload must be an object")
+        for hand in ("left", "right"):
+            state = payload.get(hand)
+            if not isinstance(state, Mapping):
+                raise ValueError(f"missing or invalid '{hand}' controller")
+            if not state.get("connected", False):
+                self._hand_neutral[hand] = None
+                self._hand_neutral_orientation[hand] = None
+                self._bend_branch[hand] = None
+                continue
+            position = read_vector(
+                state.get("position"), ("x", "y", "z"), f"{hand}.position")
+            self._hand_neutral[hand] = position
+            self._bend_branch[hand] = None
+            if "orientation" in state:
+                self._hand_neutral_orientation[hand] = read_quaternion(
+                    state.get("orientation"), f"{hand}.orientation")
+            else:
+                self._hand_neutral_orientation[hand] = None

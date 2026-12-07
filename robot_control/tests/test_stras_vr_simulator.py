@@ -76,6 +76,7 @@ def test_geometry_packet_includes_clamped_normalized_arm_hud_values():
     assert packet["hud"] == {
         "BL": 0.0, "RL": 0.5, "TL": 0.5,
         "BR": 0.5, "RR": 1.0, "TR": 0.5,
+        "recenter_count": 0,
     }
 
 

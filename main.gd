@@ -126,6 +126,7 @@ func _controller_payload(controller: XRController3D) -> Dictionary:
 			"trigger_touch": controller.is_button_pressed("trigger_touch"),
 			"primary_click": controller.is_button_pressed("primary_click"),
 			"primary_touch": controller.is_button_pressed("primary_touch"),
+			"menu_button": controller.is_button_pressed("menu_button"),
 			"secondary_click": controller.is_button_pressed("secondary_click"),
 			"secondary_touch": controller.is_button_pressed("secondary_touch"),
 		},
@@ -138,6 +139,7 @@ func _empty_buttons() -> Dictionary:
 		"trigger_touch": false,
 		"primary_click": false,
 		"primary_touch": false,
+		"menu_button": false,
 		"secondary_click": false,
 		"secondary_touch": false,
 	}

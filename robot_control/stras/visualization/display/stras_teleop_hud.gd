@@ -12,9 +12,15 @@ var _values := {
 	"BL": 0.5, "RL": 0.5, "TL": 0.5,
 	"BR": 0.5, "RR": 0.5, "TR": 0.5,
 }
+var _recenter_count := 0
+var _recenter_badge_until_msec := 0
 
 
 func set_values(data: Dictionary) -> void:
+	if data.has("recenter_count"):
+		var raw_count = data["recenter_count"]
+		if typeof(raw_count) == TYPE_INT or typeof(raw_count) == TYPE_FLOAT:
+			set_recenter_count(maxi(0, int(raw_count)))
 	for label in JOINTS:
 		if not data.has(label):
 			continue
@@ -25,6 +31,13 @@ func set_values(data: Dictionary) -> void:
 		if is_nan(value) or is_inf(value):
 			continue
 		_values[label] = clampf(value, 0.0, 1.0)
+	queue_redraw()
+
+
+func set_recenter_count(count: int) -> void:
+	if count > _recenter_count:
+		_recenter_badge_until_msec = Time.get_ticks_msec() + 2200
+	_recenter_count = count
 	queue_redraw()
 
 
@@ -55,6 +68,19 @@ func _draw() -> void:
 		height * 0.105, _values["RL"], true, font_size, track_width, marker_radius)
 	_draw_arc_slider("RR", Vector2(width * 0.715, height * 0.985),
 		height * 0.105, _values["RR"], false, font_size, track_width, marker_radius)
+
+	if Time.get_ticks_msec() < _recenter_badge_until_msec:
+			var badge_font_size := maxf(14.0, width * 0.022)
+			var badge_text := "RECENTERED"
+			var badge_width := badge_font_size * 7.2
+			var badge_rect := Rect2(
+				(width - badge_width) * 0.5,
+				height * 0.025,
+				badge_width,
+				badge_font_size * 1.8)
+			draw_rect(badge_rect, Color(0.08, 0.34, 0.20, 0.94), true)
+			draw_rect(badge_rect, ACTIVE_COLOR, false, maxf(2.0, width * 0.003))
+			_draw_centered_status(badge_text, badge_rect.get_center(), badge_font_size)
 
 
 func _draw_horizontal_slider(label: String, start: Vector2, finish: Vector2,
@@ -131,3 +157,11 @@ func _draw_label(text: String, center: Vector2, font_size: float) -> void:
 
 func _marker_color(value: float) -> Color:
 	return LIMIT_COLOR if value < 0.02 or value > 0.98 else ACTIVE_COLOR
+
+
+func _draw_centered_status(text: String, center: Vector2, font_size: float) -> void:
+	var font := ThemeDB.fallback_font
+	var text_width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(font_size)).x
+	var baseline := center.y + font_size * 0.34
+	draw_string(font, Vector2(center.x - text_width * 0.5, baseline), text,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, int(font_size), LABEL_COLOR)

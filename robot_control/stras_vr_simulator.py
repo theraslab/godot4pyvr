@@ -92,7 +92,9 @@ def _process_message(message: InputMessage, limits: RobotLimits,
 
     follower.set_q(q)
     shape = kinematics.shape(follower.q_config_space)
-    sender.send(message.seq, shape, camera_calibration, q=q, limits=limits)
+    sender.send(
+        message.seq, shape, camera_calibration, q=q, limits=limits,
+        recenter_count=input_mapping.recenter_count)
 
 
 def _run_loop(args: argparse.Namespace, mailbox: Mailbox[InputMessage],

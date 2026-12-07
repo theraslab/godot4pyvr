@@ -35,7 +35,8 @@ def _normalized_hud_values(q, limits: RobotLimits) -> dict[str, float]:
 
 def build_geometry_packet(frame: int, shape: ShapeOutput,
                           camera_calibration=None, q=None,
-                          limits: RobotLimits | None = None) -> dict:
+                          limits: RobotLimits | None = None,
+                          recenter_count: int = 0) -> dict:
     """Build the JSON-compatible frame expected by ``stras_receiver.gd``."""
     right_sections = [np.asarray(section).tolist() for section in shape.right_sections]
     left_sections = [np.asarray(section).tolist() for section in shape.left_sections]
@@ -68,6 +69,7 @@ def build_geometry_packet(frame: int, shape: ShapeOutput,
         raise ValueError("q and limits must be provided together")
     if q is not None and limits is not None:
         packet["hud"] = _normalized_hud_values(q, limits)
+        packet["hud"]["recenter_count"] = int(recenter_count)
     return packet
 
 
@@ -80,9 +82,11 @@ class GodotGeometrySender:
 
     def send(self, frame: int, shape: ShapeOutput,
              camera_calibration=None, q=None,
-             limits: RobotLimits | None = None) -> None:
+             limits: RobotLimits | None = None,
+             recenter_count: int = 0) -> None:
         packet = build_geometry_packet(
-            frame, shape, camera_calibration, q=q, limits=limits)
+            frame, shape, camera_calibration, q=q, limits=limits,
+            recenter_count=recenter_count)
         self._socket.sendto(
             json.dumps(packet, separators=(",", ":")).encode("utf-8"), self._address)
 

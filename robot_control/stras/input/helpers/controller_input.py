@@ -65,6 +65,7 @@ class ControllerInputReader:
                     "primary_touch": False,
                     "secondary_click": False,
                     "secondary_touch": False,
+                    "menu_button": False,
                 },
             }
         position_values = cls._pose_vector(position, ("x", "y", "z"), "position")
@@ -89,6 +90,7 @@ class ControllerInputReader:
                 "primary_touch": False,
                 "secondary_click": False,
                 "secondary_touch": False,
+                "menu_button": False,
             },
         }
         state["trigger"] = cls.normalize(controller_node.get_float("trigger"), 0.0, 1.0)
@@ -105,7 +107,7 @@ class ControllerInputReader:
         }
         for button_name in (
             "trigger_click", "trigger_touch", "primary_click", "primary_touch",
-            "secondary_click", "secondary_touch",
+            "secondary_click", "secondary_touch", "menu_button"
         ):
             state["buttons"][button_name] = bool(
                 controller_node.is_button_pressed(button_name))
