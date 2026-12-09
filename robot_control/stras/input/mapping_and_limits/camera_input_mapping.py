@@ -5,10 +5,9 @@ import math
 from typing import Mapping
 
 from ...simulation.constants import QP_ORDER
+from .input_calibration import InputCalibration
 from .limits import JointLimits
 from .mapping_math import (
-    HEAD_BEND_FULL_SCALE_RAD,
-    YAW_FULL_SCALE_RAD,
     read_vector,
     scaled_offset,
 )
@@ -17,9 +16,15 @@ from .mapping_math import (
 class CameraInputMapper:
     """Map look direction to bending; leave endoscope insertion fixed."""
 
-    def __init__(self, limits: JointLimits):
+    def __init__(self, limits: JointLimits, calibration: InputCalibration | None = None):
         self._limits = limits
+        self._calibration = calibration or InputCalibration.defaults()
         self._neutral_angles: tuple[float, float, float] | None = None
+        self._diagnostics: dict[str, dict[str, float | bool | str]] = {}
+
+    @property
+    def diagnostics(self) -> dict[str, dict[str, float | bool | str]]:
+        return {joint: details.copy() for joint, details in self._diagnostics.items()}
 
     @property
     def neutral_yaw(self) -> float:
@@ -66,18 +71,37 @@ class CameraInputMapper:
             for current, neutral in zip(angles, self._neutral_angles)
         )
         values: dict[str, float] = {"EBH": 0.0, "EBV": 0.0, "ER": 0.0, "ET": 0.0}
-        for joint, delta, full_scale in (
+        diagnostics: dict[str, dict[str, float | bool | str]] = {
+            "ET": {"driver": "fixed-endoscope-insertion", "mapped_q": 0.0},
+        }
+        for joint, delta in (
             # Godot's positive yaw turns the view left, while positive EBH
             # bends the model right; invert yaw to keep movement intuitive.
-            ("EBH", -yaw_delta, HEAD_BEND_FULL_SCALE_RAD),
-            ("EBV", pitch_delta, HEAD_BEND_FULL_SCALE_RAD),
-            ("ER", roll_delta, YAW_FULL_SCALE_RAD),
+            ("EBH", -yaw_delta),
+            ("EBV", pitch_delta),
+            ("ER", roll_delta),
         ):
             index = QP_ORDER.index(joint)
+            lower = float(self._limits.lower[index])
+            upper = float(self._limits.upper[index])
+            calibrated_full_scale = self._calibration.camera_full_scale_rad[joint]
+            ratio_raw = delta / calibrated_full_scale
+            ratio_used = max(-1.0, min(1.0, ratio_raw))
             values[joint] = scaled_offset(
-                delta, full_scale,
-                float(self._limits.lower[index]),
-                float(self._limits.upper[index]))
+                delta, calibrated_full_scale,
+                lower,
+                upper)
+            diagnostics[joint] = {
+                "driver": f"head-{joint.lower()}-angle-delta-rad",
+                "delta_rad": delta,
+                "full_scale_rad": calibrated_full_scale,
+                "scale_ratio_raw": ratio_raw,
+                "scale_ratio_used": ratio_used,
+                "saturated": abs(ratio_raw) > 1.0,
+                "configured_lower": lower,
+                "configured_upper": upper,
+                "mapped_q_before_combined_cap": values[joint],
+            }
 
         # EBH and EBV bend in perpendicular planes. Limit their combined
         # curvature to one joint's maximum so diagonal head poses cannot exceed
@@ -93,4 +117,16 @@ class CameraInputMapper:
             scale = bend_limit / bend_norm
             values["EBH"] *= scale
             values["EBV"] *= scale
+            diagnostics["EBH"]["combined_bend_cap"] = True
+            diagnostics["EBV"]["combined_bend_cap"] = True
+            diagnostics["EBH"]["combined_cap_scale"] = scale
+            diagnostics["EBV"]["combined_cap_scale"] = scale
+        else:
+            diagnostics["EBH"]["combined_bend_cap"] = False
+            diagnostics["EBV"]["combined_bend_cap"] = False
+            diagnostics["EBH"]["combined_cap_scale"] = 1.0
+            diagnostics["EBV"]["combined_cap_scale"] = 1.0
+        for joint in ("EBH", "EBV", "ER", "ET"):
+            diagnostics[joint]["mapped_q"] = values[joint]
+        self._diagnostics = diagnostics
         return values

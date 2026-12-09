@@ -2,7 +2,7 @@ extends Node3D
 ## Static, open-ended lumen wall: a straight cylinder joined to a 180-degree bend.
 ## Dimensions use the same millimetre-scale model coordinates as STRAS geometry.
 
-const TubeMeshBuilder = preload("res://robot_control/stras/visualization/geometry/tube_mesh_builder.gd")
+const TubeMeshBuilder = preload("res://robot_control/stras/visualization/mesh_rendering/tube_mesh_builder.gd")
 const TUBE_TEXTURE: Texture2D = preload("res://01-example.jpg")
 const GUIDE_RADIUS_MM := 1.2
 

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
+import os
 from pathlib import Path
 import time
 
@@ -20,6 +22,7 @@ from robot_control.network_constants import (
 )
 from robot_control.stras.simulation.virtual_follower import VirtualFollower
 from robot_control.stras.input.mapping_and_limits.input_mapping import ControllerToConfiguration
+from robot_control.stras.input.mapping_and_limits.input_calibration import InputCalibration
 from robot_control.stras.input.mapping_and_limits.joint_mapping import normalized_joints_to_q
 from robot_control.stras.input.mapping_and_limits.session_limits import SessionLimitRecorder
 from robot_control.stras.model.kinematics import Kinematics
@@ -53,7 +56,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--calibration-mode",
         action="store_true",
-        help="record a new session, append to session_history.jsonl, and rebuild session_limits.json; default is runtime mode",
+        help="record joint observations and raw input ranges for sensitivity calibration; default is runtime mode",
     )
     return parser
 
@@ -76,19 +79,71 @@ def _latest_message(mailbox: Mailbox[InputMessage], after_seq: int) -> InputMess
     return message
 
 
+def _format_input_debug(message: InputMessage, limits: RobotLimits,
+                        mapped_q, sent_q, diagnostics=None) -> str:
+    """Format the source packet and per-joint values for one accepted frame."""
+    source = "normalized-joints" if "joints" in message.payload else "controller-poses"
+    lines = [
+        f"[DOF debug] frame={message.seq} source={source}",
+        f"  raw input: {json.dumps(message.payload, sort_keys=True, separators=(',', ':'))}",
+        "  joint  input_norm  mapped_q  q_range_norm  q_to_STRAS_model  final_limit_clip",
+    ]
+    joint_limits = limits.virtual_cs
+    input_joints = message.payload.get("joints", {})
+    for index, joint in enumerate(joint_limits.labels):
+        span = joint_limits.upper[index] - joint_limits.lower[index]
+        output_norm = 0.0 if span == 0.0 else (
+            sent_q[index] - joint_limits.lower[index]) / span
+        input_norm = input_joints.get(joint) if isinstance(input_joints, dict) else None
+        input_text = "-" if input_norm is None else f"{float(input_norm):.4f}"
+        clipped = not math.isclose(
+            float(mapped_q[index]), float(sent_q[index]), rel_tol=1e-12, abs_tol=1e-12)
+        lines.append(
+            f"  {joint:>4}  {input_text:>10}  {mapped_q[index]:>12.8g}  "
+            f"{output_norm:>11.4f}  {sent_q[index]:>18.8g}  "
+            f"{'yes' if clipped else 'no'}"
+        )
+    if diagnostics:
+        lines.append("  mapper trace (ratios show unclipped -> used values where applicable):")
+        for joint in joint_limits.labels:
+            details = diagnostics.get(joint, {})
+            lines.append(
+                f"    {joint}: {json.dumps(details, sort_keys=True, separators=(',', ':'))}"
+            )
+    return "\n".join(lines)
+
+
 def _process_message(message: InputMessage, limits: RobotLimits,
                      input_mapping: ControllerToConfiguration,
                      follower: VirtualFollower, kinematics: Kinematics,
                      sender: GodotGeometrySender, camera_calibration,
-                     recorder: SessionLimitRecorder | None = None) -> None:
+                     recorder: SessionLimitRecorder | None = None,
+                     debug_input: bool = False) -> None:
     if "joints" in message.payload:
         # Preserve support for scripted/test inputs that supply normalized joints.
         q = normalized_joints_to_q(message.payload["joints"], limits)
+        mapped_q = q
+        diagnostics = {
+            joint: {
+                "driver": "normalized-joints-input",
+                "input_normalized": float(message.payload["joints"][joint]),
+                "mapped_q": float(q[index]),
+                "configured_lower": float(limits.virtual_cs.lower[index]),
+                "configured_upper": float(limits.virtual_cs.upper[index]),
+                "sent_q": float(q[index]),
+                "final_limit_clipped": False,
+            }
+            for index, joint in enumerate(limits.virtual_cs.labels)
+        }
     else:
-        q = input_mapping.update(message.payload)
+        mapped_q, q = input_mapping.update_with_diagnostics(message.payload)
+        diagnostics = input_mapping.last_diagnostics
+
+    if debug_input:
+        print(_format_input_debug(message, limits, mapped_q, q, diagnostics), flush=True)
 
     if recorder is not None:
-        recorder.update(q)
+        recorder.update(q, diagnostics)
 
     follower.set_q(q)
     shape = kinematics.shape(follower.q_config_space)
@@ -117,6 +172,7 @@ def _run_loop(args: argparse.Namespace, mailbox: Mailbox[InputMessage],
     last_geometry_frame = -1
     next_geometry_send = 0.0
     last_stats_report = time.monotonic()
+    last_debug_report = 0.0
     try:
         while True:
             now = time.monotonic()
@@ -142,9 +198,17 @@ def _run_loop(args: argparse.Namespace, mailbox: Mailbox[InputMessage],
                 time.sleep(next_geometry_send - now)
                 continue
             try:
+                comparison_debug = os.environ.get("STRAS_INPUT_COMPARISON_DEBUG") == "1"
+                emit_debug = (
+                    comparison_debug
+                    and (now - last_debug_report >= 0.5)
+                )
                 _process_message(
                     message, limits, input_mapping, follower,
-                    kinematics, sender, camera_calibration, recorder)
+                    kinematics, sender, camera_calibration, recorder,
+                    debug_input=emit_debug)
+                if emit_debug:
+                    last_debug_report = time.monotonic()
                 processed_frames += 1
                 sent_frames += 1
                 last_geometry_frame = message.seq
@@ -166,13 +230,13 @@ def run(args: argparse.Namespace, geometry_interval: float) -> None:
     if args.calibration_mode:
         recorder = SessionLimitRecorder(output_path=output_path)
         print(
-            "Using calibration mode: recording this session and rebuilding session_limits.json from the accumulated history.",
+            "Using calibration mode: recording raw input excursions and joint observations; fixed virtual joint bounds remain active.",
             flush=True,
         )
     else:
         recorder = None
         print(
-            "Using runtime mode: loading the existing session_limits.json override without rewriting calibration history.",
+            "Using runtime mode: fixed virtual joint bounds are enforced; session input scaling is used when input_ranges are present. Calibration history is unchanged.",
             flush=True,
         )
 
@@ -181,7 +245,8 @@ def run(args: argparse.Namespace, geometry_interval: float) -> None:
         kinematics = build_kinematics()
         camera_calibration = build_camera_calibration(module_main)
         limits = RobotLimits.default()
-        input_mapping = ControllerToConfiguration(limits.virtual_cs)
+        input_calibration = InputCalibration.from_session_file(output_path)
+        input_mapping = ControllerToConfiguration(limits.virtual_cs, input_calibration)
         follower = VirtualFollower(limits=limits)
         sender = GodotGeometrySender(args.godot_host, args.godot_port)
         try:

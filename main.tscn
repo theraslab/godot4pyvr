@@ -5,7 +5,7 @@
 
 [ext_resource type="Script" uid="uid://n8qofv3kxjcm" path="res://main.gd" id="1_ig7tw"] ; Top-level application logic: XR setup, robot control, etc.
 [ext_resource type="Script" uid="uid://d8mtg64pskn0" path="res://robot_control/stras/visualization/stras_receiver.gd" id="3_stras_receiver"] ; Receives data from the controller and updates the robot geometry accordingly
-[ext_resource type="Script" uid="uid://cjf7hxyt0pu02" path="res://robot_control/stras/visualization/geometry/tube_environment.gd" id="4_tube_environment"] ; Defines the tube environment in which the robot is placed. It is a visual representation of the robot's workspace and does not contain any logic itself.
+[ext_resource type="Script" uid="uid://cjf7hxyt0pu02" path="res://robot_control/stras/visualization/mesh_rendering/tube_environment.gd" id="4_tube_environment"] ; Defines the tube environment in which the robot is placed. It is a visual representation of the robot's workspace and does not contain any logic itself.
 
 [node name="Main" type="Node3D" unique_id=495166052] ; <- root node
 script = ExtResource("1_ig7tw")

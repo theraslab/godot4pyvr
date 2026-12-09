@@ -11,7 +11,38 @@ if str(ROOT) not in sys.path:
 from robot_control.stras.simulation.constants import QP_ORDER
 from robot_control.stras.model.kinematics import ShapeOutput
 from robot_control.stras.input.mapping_and_limits.limits import RobotLimits
-from robot_control.stras_vr_simulator import build_geometry_packet, normalized_joints_to_q
+from robot_control.stras.input.transport_and_validation.input_protocol import InputMessage
+from robot_control.stras_vr_simulator import (
+    _format_input_debug,
+    build_geometry_packet,
+    normalized_joints_to_q,
+)
+
+
+def test_input_debug_reports_raw_normalized_values_and_final_clipping():
+    limits = RobotLimits.default()
+    normalized = {joint: 0.5 for joint in QP_ORDER}
+    message = InputMessage(seq=7, payload={"joints": normalized}, received_at=0.0)
+    mapped_q = normalized_joints_to_q(normalized, limits)
+    mapped_q[0] = limits.virtual_cs.lower[0] - 1.0
+    sent_q = np.clip(mapped_q, limits.virtual_cs.lower, limits.virtual_cs.upper)
+    diagnostics = {
+        joint: {
+            "driver": "normalized-joints-input",
+            "scale_ratio_raw": 0.5,
+            "final_limit_clipped": index == 0,
+        }
+        for index, joint in enumerate(QP_ORDER)
+    }
+
+    report = _format_input_debug(message, limits, mapped_q, sent_q, diagnostics)
+
+    assert "frame=7 source=normalized-joints" in report
+    assert '"joints"' in report
+    assert "input_norm" in report
+    assert "q_to_STRAS_model" in report
+    assert "final_limit_clipped" in report
+    assert "mapper trace" in report
 
 
 def test_normalized_joint_positions_map_to_virtual_range_in_qp_order():

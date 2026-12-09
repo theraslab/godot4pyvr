@@ -11,11 +11,13 @@ if str(ROOT) not in sys.path:
 from robot_control.stras.simulation.constants import QP_ORDER
 from robot_control.stras.input.mapping_and_limits.input_mapping import (
     ARM_BEND_FULL_SCALE_M,
+    ARM_INSERTION_FULL_SCALE_M,
     ARM_INSERTION_HOME_MM,
     ARM_INSERTION_TRAVEL_MM,
     ControllerToConfiguration,
     DEADZONE_M,
 )
+from robot_control.stras.input.mapping_and_limits.input_calibration import InputCalibration
 from robot_control.stras.input.mapping_and_limits.arm_input_mapping import (
     ArmInputMapper,
 )
@@ -24,6 +26,7 @@ from robot_control.stras.input.mapping_and_limits.camera_input_mapping import (
 )
 from robot_control.stras.input.mapping_and_limits.limits import RobotLimits
 from robot_control.stras.input.mapping_and_limits.mapping_math import (
+    YAW_FULL_SCALE_RAD,
     map_bend,
     scaled_offset,
 )
@@ -107,6 +110,32 @@ def test_pose_offsets_map_to_expected_q_axes_and_units():
     assert np.isclose(q[index["EBV"]], limits.upper[index["EBV"]] / 2)
     assert q[index["ER"]] == 0.0
     assert q[index["ET"]] == 0.0
+
+
+def test_update_with_diagnostics_preserves_normal_update_result():
+    limits = RobotLimits.default().virtual_cs
+    mapper = ControllerToConfiguration(limits)
+    mapper.update(frame())
+
+    mapped_q, sent_q = mapper.update_with_diagnostics(
+        frame(left=(0.0, 0.1, 0.0), right=(0.0, 0.1, 0.0)))
+
+    assert mapped_q.shape == sent_q.shape == (len(QP_ORDER),)
+    np.testing.assert_array_equal(sent_q, np.clip(mapped_q, limits.lower, limits.upper))
+
+
+def test_mapper_diagnostics_report_pre_limit_offset_saturation():
+    limits = RobotLimits.default().virtual_cs
+    mapper = ControllerToConfiguration(limits)
+    mapper.update(frame())
+
+    mapper.update_with_diagnostics(frame(right=(1.0, 0.0, 0.0)))
+    bend_trace = mapper.last_diagnostics["BR"]
+
+    assert bend_trace["driver"] == "hand-bend-offset-m"
+    assert bend_trace["scale_ratio_raw"] > 1.0
+    assert bend_trace["scale_ratio_used"] == 1.0
+    assert bend_trace["saturated"] is True
 
 
 def test_hand_up_and_down_both_create_visible_bends_in_screen_direction():
@@ -456,6 +485,30 @@ def test_controller_mapper_recenters_all_neutrals_on_menu_button_rising_edge():
     np.testing.assert_array_equal(held, recentered)
 
 
+def test_rest_pose_inside_deadzone_has_zero_bend_and_rotation():
+    limits = RobotLimits.default().virtual_cs
+    mapper = ControllerToConfiguration(limits)
+
+    neutral = frame(
+        left=(0.0, 0.0, 0.0),
+        right=(0.0, 0.0, 0.0),
+        left_orientation=controller_roll(0.1),
+        right_orientation=controller_roll(-0.1),
+    )
+    mapper.update(neutral)
+
+    resting = frame(
+        left=(0.001, 0.001, 0.001),
+        right=(-0.001, -0.001, -0.001),
+        left_orientation=controller_roll(0.102),
+        right_orientation=controller_roll(-0.098),
+    )
+    q = mapper.update(resting)
+
+    for joint in ("BR", "RR", "BL", "RL"):
+        assert q[QP_ORDER.index(joint)] == 0.0
+
+
 def test_arm_mapper_does_not_commit_right_hand_when_left_hand_is_invalid():
     mapper = ArmInputMapper(RobotLimits.default().virtual_cs)
     mapper.update(frame(), camera_yaw=0.0)
@@ -469,3 +522,29 @@ def test_arm_mapper_does_not_commit_right_hand_when_left_hand_is_invalid():
 
     assert mapper._hand_neutral == before_neutral
     assert mapper._bend_branch == before_branch
+
+
+def test_session_calibrated_input_scales_map_excursion_to_fixed_joint_bounds():
+    limits = RobotLimits.default().virtual_cs
+    calibration = InputCalibration(
+        arm_bend_full_scale_m={"BR": 0.075, "BL": ARM_BEND_FULL_SCALE_M},
+        arm_insertion_full_scale_m={"TR": 0.10, "TL": ARM_INSERTION_FULL_SCALE_M},
+        camera_full_scale_rad={
+            "EBH": np.pi / 8.0,
+            "EBV": np.pi / 4.0,
+            "ER": YAW_FULL_SCALE_RAD,
+        },
+    )
+    mapper = ControllerToConfiguration(limits, calibration)
+    mapper.update(frame())
+
+    mapped_q, sent_q = mapper.update_with_diagnostics(
+        frame(right=(0.075, 0.0, -0.10), yaw=np.pi / 8.0)
+    )
+
+    index = {label: QP_ORDER.index(label) for label in QP_ORDER}
+    assert np.isclose(mapped_q[index["BR"]], limits.upper[index["BR"]])
+    assert np.isclose(mapped_q[index["TR"]], ARM_INSERTION_HOME_MM + ARM_INSERTION_TRAVEL_MM)
+    assert np.isclose(mapped_q[index["EBH"]], -limits.upper[index["EBH"]])
+    assert np.all(sent_q >= limits.lower)
+    assert np.all(sent_q <= limits.upper)

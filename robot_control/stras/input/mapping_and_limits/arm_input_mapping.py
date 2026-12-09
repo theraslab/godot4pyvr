@@ -5,12 +5,13 @@ import math
 from typing import Mapping
 
 from ...simulation.constants import QP_ORDER
+from .input_calibration import InputCalibration
 from .limits import JointLimits
 from .mapping_math import (
-    ARM_BEND_FULL_SCALE_M,
-    ARM_INSERTION_FULL_SCALE_M,
     ARM_INSERTION_HOME_MM,
     ARM_INSERTION_TRAVEL_MM,
+    DEADZONE_M,
+    WRIST_DEADZONE_RAD,
     map_bend,
     read_vector,
     read_quaternion,
@@ -25,8 +26,9 @@ HAND_ROLL_GAIN = 1.0  # Equal radians of wrist twist produce equal RR/RL change.
 class ArmInputMapper:
     """Track hand neutral poses and convert offsets into arm joint values."""
 
-    def __init__(self, limits: JointLimits):
+    def __init__(self, limits: JointLimits, calibration: InputCalibration | None = None):
         self._limits = limits
+        self._calibration = calibration or InputCalibration.defaults()
         self._hand_neutral: dict[str, tuple[float, float, float] | None] = {
             "left": None,
             "right": None,
@@ -35,6 +37,11 @@ class ArmInputMapper:
             str, tuple[float, float, float, float] | None
         ] = {"left": None, "right": None}
         self._bend_branch: dict[str, int | None] = {"left": None, "right": None}
+        self._diagnostics: dict[str, dict[str, float | bool | str]] = {}
+
+    @property
+    def diagnostics(self) -> dict[str, dict[str, float | bool | str]]:
+        return {joint: details.copy() for joint, details in self._diagnostics.items()}
 
     def update(self, payload: Mapping, camera_yaw: float) -> dict[str, float]:
         if (isinstance(camera_yaw, bool)
@@ -50,6 +57,7 @@ class ArmInputMapper:
             raise ValueError("input payload must be an object")
 
         values: dict[str, float] = {}
+        diagnostics: dict[str, dict[str, float | bool | str]] = {}
         pending_neutral = self._hand_neutral.copy()
         pending_neutral_orientation = self._hand_neutral_orientation.copy()
         pending_branch = self._bend_branch.copy()
@@ -69,6 +77,8 @@ class ArmInputMapper:
                 pending_neutral[hand] = None
                 pending_neutral_orientation[hand] = None
                 pending_branch[hand] = None
+                for joint in joints:
+                    diagnostics[joint] = {"driver": "controller-disconnected"}
                 continue
             position = read_vector(state.get("position"), ("x", "y", "z"),
                                    f"{hand}.position")
@@ -91,19 +101,50 @@ class ArmInputMapper:
             horizontal = dx * right_x + dz * right_z
             vertical = neutral[1] - position[1]
             bend_index = QP_ORDER.index(joints[0])
-            bend, rotation = map_bend(
-                horizontal, vertical, ARM_BEND_FULL_SCALE_M,
-                float(self._limits.lower[bend_index]),
-                float(self._limits.upper[bend_index]),
-                previous_branch=pending_branch[hand])
+            bend_full_scale = self._calibration.arm_bend_full_scale_m[joints[0]]
+            bend_distance = math.hypot(horizontal, vertical)
+            bend_ratio_raw = ((bend_distance - DEADZONE_M)
+                              / (bend_full_scale - DEADZONE_M))
+            bend_ratio = min(1.0, max(0.0, bend_ratio_raw))
+            roll = 0.0
+            if bend_distance < DEADZONE_M:
+                bend = 0.0
+                rotation = 0.0
+                pending_branch[hand] = None
+            else:
+                bend, rotation = map_bend(
+                    horizontal, vertical, bend_full_scale,
+                    float(self._limits.lower[bend_index]),
+                    float(self._limits.upper[bend_index]),
+                    previous_branch=pending_branch[hand])
             if bend != 0.0:
                 pending_branch[hand] = 1 if bend > 0.0 else -1
-            roll = 0.0
             if orientation is not None and neutral_orientation is not None:
                 roll = HAND_ROLL_GAIN * signed_twist_angle(
                     neutral_orientation, orientation, HAND_ROLL_AXIS)
+                if abs(roll) < WRIST_DEADZONE_RAD:
+                    roll = 0.0
             values[joints[0]] = bend
-            values[joints[1]] = wrap_angle(rotation + roll)
+            mapped_rotation = wrap_angle(rotation + roll)
+            values[joints[1]] = mapped_rotation
+            diagnostics[joints[0]] = {
+                "driver": "hand-bend-offset-m",
+                "horizontal_m": horizontal,
+                "vertical_m": vertical,
+                "distance_m": bend_distance,
+                "full_scale_m": bend_full_scale,
+                "scale_ratio_raw": bend_ratio_raw,
+                "scale_ratio_used": bend_ratio,
+                "deadzone_active": bend_distance < DEADZONE_M,
+                "saturated": bend_ratio_raw > 1.0,
+                "mapped_q": bend,
+            }
+            diagnostics[joints[1]] = {
+                "driver": "hand-bend-plane-plus-wrist-roll-rad",
+                "bend_plane_rad": rotation,
+                "wrist_roll_rad": roll,
+                "wrapped_q": mapped_rotation,
+            }
 
             # Away from the torso extends the instrument along the initial view axis.
             insertion_index = QP_ORDER.index(joints[2])
@@ -116,12 +157,25 @@ class ArmInputMapper:
                 insertion_home - insertion_min,
                 insertion_max - insertion_home,
             )
-            insertion_ratio = max(
-                -1.0, min(1.0, insertion_offset / ARM_INSERTION_FULL_SCALE_M))
+            insertion_full_scale = self._calibration.arm_insertion_full_scale_m[joints[2]]
+            insertion_ratio_raw = insertion_offset / insertion_full_scale
+            insertion_ratio = max(-1.0, min(1.0, insertion_ratio_raw))
             values[joints[2]] = insertion_home + insertion_ratio * insertion_travel
+            diagnostics[joints[2]] = {
+                "driver": "hand-insertion-offset-m",
+                "offset_m": insertion_offset,
+                "full_scale_m": insertion_full_scale,
+                "scale_ratio_raw": insertion_ratio_raw,
+                "scale_ratio_used": insertion_ratio,
+                "saturated": abs(insertion_ratio_raw) > 1.0,
+                "home_mm": insertion_home,
+                "travel_mm": insertion_travel,
+                "mapped_q": values[joints[2]],
+            }
         self._hand_neutral.update(pending_neutral)
         self._hand_neutral_orientation.update(pending_neutral_orientation)
         self._bend_branch.update(pending_branch)
+        self._diagnostics = diagnostics
         return values
 
     def reset(self) -> None:

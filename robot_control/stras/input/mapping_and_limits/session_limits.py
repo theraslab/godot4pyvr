@@ -1,8 +1,7 @@
-"""Record observed joint minima and maxima during an active session.
+"""Record observed joint values and raw input excursions during calibration.
 
-This module is intentionally separate from the fixed hardcoded limits so that a
-runtime session can gather the actual movement envelope and save it as JSON. The
-resulting file can then be used by `limits.py` as an optional override.
+Joint observations are retained for reporting. Raw input ranges calibrate
+controller sensitivity; they never replace the model's fixed joint bounds.
 """
 from __future__ import annotations
 
@@ -37,6 +36,7 @@ class SessionLimitRecorder:
         self.output_path = Path(output_path)
         self._lower = np.full(len(self.labels), np.inf, dtype=np.float64)
         self._upper = np.full(len(self.labels), -np.inf, dtype=np.float64)
+        self._input_ranges: dict[str, dict[str, float]] = {}
         self._has_values = False
 
     def _as_array(self, q: Mapping[str, float] | Sequence[float] | np.ndarray) -> np.ndarray:
@@ -51,8 +51,12 @@ class SessionLimitRecorder:
             )
         return arr
 
-    def update(self, q: Mapping[str, float] | Sequence[float] | np.ndarray) -> dict[str, dict[str, float]]:
-        """Update the observed min/max bounds with one new configuration."""
+    def update(
+        self,
+        q: Mapping[str, float] | Sequence[float] | np.ndarray,
+        diagnostics: Mapping[str, Mapping[str, object]] | None = None,
+    ) -> dict[str, dict[str, float]]:
+        """Update joint observations and optional raw input calibration ranges."""
         arr = self._as_array(q)
         if not self._has_values:
             self._lower = arr.copy()
@@ -61,7 +65,36 @@ class SessionLimitRecorder:
         else:
             self._lower = np.minimum(self._lower, arr)
             self._upper = np.maximum(self._upper, arr)
+        self._update_input_ranges(diagnostics)
         return self.snapshot()
+
+    def _update_input_ranges(
+        self, diagnostics: Mapping[str, Mapping[str, object]] | None,
+    ) -> None:
+        if not isinstance(diagnostics, Mapping):
+            return
+
+        fields = {
+            "BR": ("distance_m", "max_distance_m", True),
+            "BL": ("distance_m", "max_distance_m", True),
+            "TR": ("offset_m", "max_abs_offset_m", False),
+            "TL": ("offset_m", "max_abs_offset_m", False),
+            "EBH": ("delta_rad", "max_abs_delta_rad", False),
+            "EBV": ("delta_rad", "max_abs_delta_rad", False),
+            "ER": ("delta_rad", "max_abs_delta_rad", False),
+        }
+        for joint, (source_field, target_field, nonnegative) in fields.items():
+            details = diagnostics.get(joint)
+            if not isinstance(details, Mapping):
+                continue
+            value = details.get(source_field)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            magnitude = float(value) if nonnegative else abs(float(value))
+            if not np.isfinite(magnitude) or magnitude <= 0.0:
+                continue
+            current = self._input_ranges.setdefault(joint, {}).get(target_field, 0.0)
+            self._input_ranges[joint][target_field] = max(current, magnitude)
 
     def snapshot(self) -> dict[str, dict[str, float]]:
         """Return the current min and max values keyed by joint label."""
@@ -70,10 +103,15 @@ class SessionLimitRecorder:
 
         lower = {label: float(min_value) for label, min_value in zip(self.labels, self._lower)}
         upper = {label: float(max_value) for label, max_value in zip(self.labels, self._upper)}
-        return {
+        result = {
             "lower": lower,
             "upper": upper,
         }
+        if self._input_ranges:
+            result["input_ranges"] = {
+                joint: values.copy() for joint, values in self._input_ranges.items()
+            }
+        return result
 
     def save(self, path: str | Path | None = None) -> Path:
         """Write the current min/max values to JSON."""
@@ -139,7 +177,33 @@ class SessionLimitRecorder:
             else:
                 raise ValueError(f"Unsupported aggregation method: {method!r}")
 
-        return {"lower": lower, "upper": upper}
+        result: dict[str, dict] = {"lower": lower, "upper": upper}
+        input_ranges: dict[str, dict[str, float]] = {}
+        for joint in labels:
+            joint_sessions = [
+                session.get("input_ranges", {}).get(joint, {})
+                for session in sessions
+                if isinstance(session.get("input_ranges", {}), Mapping)
+            ]
+            fields = sorted({
+                field for values in joint_sessions if isinstance(values, Mapping)
+                for field in values
+            })
+            aggregated_fields: dict[str, float] = {}
+            for field in fields:
+                values = [
+                    float(item[field]) for item in joint_sessions
+                    if isinstance(item, Mapping)
+                    and isinstance(item.get(field), (int, float))
+                    and not isinstance(item.get(field), bool)
+                ]
+                if values:
+                    aggregated_fields[field] = float(median(values))
+            if aggregated_fields:
+                input_ranges[joint] = aggregated_fields
+        if input_ranges:
+            result["input_ranges"] = input_ranges
+        return result
 
     def save_aggregated_history(
         self,
