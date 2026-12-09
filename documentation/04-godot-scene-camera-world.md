@@ -402,11 +402,17 @@ La clase también construye mapas `mapx/mapy` para rectificar imágenes con Open
 
 Es independiente de la calibración óptica. Se almacena en:
 
-- `session_history.jsonl`: histórico de sesiones;
-- `session_limits.json`: límites consolidados;
+- `session_history.jsonl`: históricos de las excursiones máximas observadas en sesiones anteriores;
+- `session_limits.json`: mediana consolidada de los campos `input_ranges` usados por el runtime;
 - `session_history.jsonl` y `session_limits.json` no forman parte de la calibración óptica MATLAB.
 
-Esta segunda calibración determina rangos utilizables de manos/cabeza y normaliza los valores antes de calcular `q`.
+Esta calibración determina la sensibilidad de manos y cabeza. Solo contiene máximos absolutos o de distancia:
+
+- `max_distance_m`: flexión radial de manos;
+- `max_abs_offset_m`: desplazamiento de inserción;
+- `max_abs_delta_rad`: movimiento angular absoluto de cabeza.
+
+Al iniciar, `InputCalibration.from_session_file()` usa estos valores como full-scale y los limita a entre un tercio y tres veces cada escala por defecto. El mapper normaliza el movimiento respecto de esa escala, limita el resultado a `[-1, 1]` y aplica el resultado a los límites articulares fijos. Por tanto, recalibrar entrada puede cambiar la sensibilidad, pero no amplía ni reemplaza `RobotLimits.default()`.
 
 Los valores físicos mapeados incluyen:
 

@@ -52,7 +52,7 @@ La entrada está separada por función:
   - [mapping_math.py](../robot_control/stras/input/mapping_and_limits/mapping_math.py): operaciones matemáticas comunes, escalas, zonas muertas y lectura de vectores/cuaterniones.
   - [limits.py](../robot_control/stras/input/mapping_and_limits/limits.py): límites virtuales fijos por articulación. Modificar aquí los rangos admisibles del modelo simulado.
   - [input_calibration.py](../robot_control/stras/input/mapping_and_limits/input_calibration.py): lectura y representación de escalas de calibración.
-  - [session_limits.py](../robot_control/stras/input/mapping_and_limits/session_limits.py): registra observaciones de una sesión para calibración.
+  - [session_limits.py](../robot_control/stras/input/mapping_and_limits/session_limits.py): registra máximos de excursión de entrada para calibrar sensibilidad; no registra ni aplica límites articulares.
   - [joint_mapping.py](../robot_control/stras/input/mapping_and_limits/joint_mapping.py): convierte entradas que ya vienen expresadas como articulaciones normalizadas.
 
 #### `stras/simulation/`

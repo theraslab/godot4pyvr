@@ -1,7 +1,7 @@
-"""Record observed joint values and raw input excursions during calibration.
+"""Record raw input excursions during calibration.
 
-Joint observations are retained for reporting. Raw input ranges calibrate
-controller sensitivity; they never replace the model's fixed joint bounds.
+Raw input ranges calibrate controller sensitivity; they never replace the
+model's fixed joint bounds.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ __all__ = ["SessionLimitRecorder"]
 
 
 class SessionLimitRecorder:
-    """Track the minimum and maximum observed values for each DOF.
+    """Track maximum raw input excursions for VR-to-STRAS sensitivity calibration.
 
     Example:
         recorder = SessionLimitRecorder()
@@ -34,10 +34,7 @@ class SessionLimitRecorder:
     ) -> None:
         self.labels = tuple(labels)
         self.output_path = Path(output_path)
-        self._lower = np.full(len(self.labels), np.inf, dtype=np.float64)
-        self._upper = np.full(len(self.labels), -np.inf, dtype=np.float64)
         self._input_ranges: dict[str, dict[str, float]] = {}
-        self._has_values = False
 
     def _as_array(self, q: Mapping[str, float] | Sequence[float] | np.ndarray) -> np.ndarray:
         if isinstance(q, Mapping):
@@ -56,15 +53,8 @@ class SessionLimitRecorder:
         q: Mapping[str, float] | Sequence[float] | np.ndarray,
         diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     ) -> dict[str, dict[str, float]]:
-        """Update joint observations and optional raw input calibration ranges."""
-        arr = self._as_array(q)
-        if not self._has_values:
-            self._lower = arr.copy()
-            self._upper = arr.copy()
-            self._has_values = True
-        else:
-            self._lower = np.minimum(self._lower, arr)
-            self._upper = np.maximum(self._upper, arr)
+        """Update optional raw input calibration ranges."""
+        self._as_array(q)
         self._update_input_ranges(diagnostics)
         return self.snapshot()
 
@@ -97,24 +87,17 @@ class SessionLimitRecorder:
             self._input_ranges[joint][target_field] = max(current, magnitude)
 
     def snapshot(self) -> dict[str, dict[str, float]]:
-        """Return the current min and max values keyed by joint label."""
-        if not self._has_values:
-            return {label: {"min": 0.0, "max": 0.0} for label in self.labels}
-
-        lower = {label: float(min_value) for label, min_value in zip(self.labels, self._lower)}
-        upper = {label: float(max_value) for label, max_value in zip(self.labels, self._upper)}
-        result = {
-            "lower": lower,
-            "upper": upper,
-        }
+        """Return the raw input ranges used for sensitivity calibration."""
         if self._input_ranges:
-            result["input_ranges"] = {
-                joint: values.copy() for joint, values in self._input_ranges.items()
+            return {
+                "input_ranges": {
+                    joint: values.copy() for joint, values in self._input_ranges.items()
+                }
             }
-        return result
+        return {}
 
     def save(self, path: str | Path | None = None) -> Path:
-        """Write the current min/max values to JSON."""
+        """Write the current input ranges to JSON."""
         target = Path(path) if path is not None else self.output_path
         target.parent.mkdir(parents=True, exist_ok=True)
 
@@ -125,8 +108,8 @@ class SessionLimitRecorder:
         return target
 
     def append_to_history(self, history_path: str | Path) -> Path:
-        """Append the current session snapshot to a JSONL history file."""
-        if not self._has_values:
+        """Append the current input ranges to a JSONL history file."""
+        if not self._input_ranges:
             return Path(history_path)
 
         target = Path(history_path)
@@ -156,54 +139,52 @@ class SessionLimitRecorder:
         sessions: Sequence[Mapping[str, Mapping[str, float]]],
         method: str = "median",
     ) -> dict[str, dict[str, float]]:
-        """Aggregate multiple recorded sessions into a single limit set."""
+        """Aggregate recorded input-range observations across sessions."""
         if not sessions:
-            return {"lower": {}, "upper": {}}
+            return {}
 
-        labels = sorted({label for session in sessions for label in session.get("lower", {})})
-        lower: dict[str, float] = {}
-        upper: dict[str, float] = {}
-
-        for label in labels:
-            lower_values = [float(session["lower"].get(label, 0.0)) for session in sessions]
-            upper_values = [float(session["upper"].get(label, 0.0)) for session in sessions]
-
-            if method == "median":
-                lower[label] = float(median(lower_values))
-                upper[label] = float(median(upper_values))
-            elif method == "mean":
-                lower[label] = float(np.mean(lower_values))
-                upper[label] = float(np.mean(upper_values))
-            else:
-                raise ValueError(f"Unsupported aggregation method: {method!r}")
-
-        result: dict[str, dict] = {"lower": lower, "upper": upper}
+        joints = sorted({
+            joint
+            for session in sessions
+            if isinstance(session.get("input_ranges", {}), Mapping)
+            for joint in session.get("input_ranges", {})
+        })
         input_ranges: dict[str, dict[str, float]] = {}
-        for joint in labels:
+        for joint in joints:
             joint_sessions = [
                 session.get("input_ranges", {}).get(joint, {})
                 for session in sessions
                 if isinstance(session.get("input_ranges", {}), Mapping)
             ]
             fields = sorted({
-                field for values in joint_sessions if isinstance(values, Mapping)
+                field
+                for values in joint_sessions
+                if isinstance(values, Mapping)
                 for field in values
             })
             aggregated_fields: dict[str, float] = {}
             for field in fields:
                 values = [
-                    float(item[field]) for item in joint_sessions
+                    float(item[field])
+                    for item in joint_sessions
                     if isinstance(item, Mapping)
                     and isinstance(item.get(field), (int, float))
                     and not isinstance(item.get(field), bool)
                 ]
-                if values:
+                if not values:
+                    continue
+                if method == "median":
                     aggregated_fields[field] = float(median(values))
+                elif method == "mean":
+                    aggregated_fields[field] = float(np.mean(values))
+                else:
+                    raise ValueError(f"Unsupported aggregation method: {method!r}")
             if aggregated_fields:
                 input_ranges[joint] = aggregated_fields
+
         if input_ranges:
-            result["input_ranges"] = input_ranges
-        return result
+            return {"input_ranges": input_ranges}
+        return {}
 
     def save_aggregated_history(
         self,
@@ -211,7 +192,7 @@ class SessionLimitRecorder:
         output_path: str | Path | None = None,
         method: str = "median",
     ) -> dict[str, dict[str, float]]:
-        """Build final limits from all sessions in a JSONL history file."""
+        """Build final input ranges from all sessions in a JSONL history file."""
         sessions = self.load_session_history(history_path)
         if not sessions:
             return self.snapshot()
@@ -224,10 +205,8 @@ class SessionLimitRecorder:
         return aggregated
 
     def reset(self) -> None:
-        """Clear all recorded values."""
-        self._lower = np.full(len(self.labels), np.inf, dtype=np.float64)
-        self._upper = np.full(len(self.labels), -np.inf, dtype=np.float64)
-        self._has_values = False
+        """Clear all recorded input ranges."""
+        self._input_ranges = {}
 
 
 def record_session_limits(
@@ -237,7 +216,7 @@ def record_session_limits(
     history_path: str | Path | None = None,
     method: str = "median",
 ) -> dict[str, dict[str, float]]:
-    """Convenience helper for recording bounds from a stream of q samples.
+    """Record input ranges from a stream of q samples.
 
     Parameters
     ----------

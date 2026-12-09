@@ -29,7 +29,12 @@ _CALIBRATION_FIELDS = {
 
 @dataclass(frozen=True)
 class InputCalibration:
-    """Full-scale input excursions; joint bounds remain defined by the model."""
+    """Full-scale input excursions; joint bounds remain defined by the model.
+
+    Session values in ``input_ranges`` are used to replace these defaults only
+    within a bounded 1/3x-to-3x interval. They control sensitivity and never
+    change the virtual joint limits supplied to the mapper.
+    """
 
     arm_bend_full_scale_m: Mapping[str, float]
     arm_insertion_full_scale_m: Mapping[str, float]

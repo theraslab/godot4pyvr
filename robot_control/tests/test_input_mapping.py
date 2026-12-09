@@ -112,6 +112,22 @@ def test_pose_offsets_map_to_expected_q_axes_and_units():
     assert q[index["ET"]] == 0.0
 
 
+def test_hud_ranges_report_configured_limits_and_reachable_insertion_range():
+    mapper = ControllerToConfiguration(RobotLimits.default().virtual_cs)
+
+    ranges = mapper.hud_ranges
+
+    for joint in ("BL", "RL", "BR", "RR"):
+        index = QP_ORDER.index(joint)
+        assert ranges[joint] == (
+            float(mapper._limits.lower[index]),
+            float(mapper._limits.upper[index]),
+            0.0,
+        )
+    assert ranges["TL"] == (30.0, 70.0, 50.0)
+    assert ranges["TR"] == (30.0, 70.0, 50.0)
+
+
 def test_update_with_diagnostics_preserves_normal_update_result():
     limits = RobotLimits.default().virtual_cs
     mapper = ControllerToConfiguration(limits)

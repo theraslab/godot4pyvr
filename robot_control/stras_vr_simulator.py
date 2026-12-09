@@ -56,7 +56,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--calibration-mode",
         action="store_true",
-        help="record joint observations and raw input ranges for sensitivity calibration; default is runtime mode",
+        help="record raw input ranges for sensitivity calibration; default is runtime mode",
     )
     return parser
 
@@ -119,6 +119,7 @@ def _process_message(message: InputMessage, limits: RobotLimits,
                      sender: GodotGeometrySender, camera_calibration,
                      recorder: SessionLimitRecorder | None = None,
                      debug_input: bool = False) -> None:
+    hud_ranges = None
     if "joints" in message.payload:
         # Preserve support for scripted/test inputs that supply normalized joints.
         q = normalized_joints_to_q(message.payload["joints"], limits)
@@ -138,6 +139,7 @@ def _process_message(message: InputMessage, limits: RobotLimits,
     else:
         mapped_q, q = input_mapping.update_with_diagnostics(message.payload)
         diagnostics = input_mapping.last_diagnostics
+        hud_ranges = input_mapping.hud_ranges
 
     if debug_input:
         print(_format_input_debug(message, limits, mapped_q, q, diagnostics), flush=True)
@@ -149,7 +151,7 @@ def _process_message(message: InputMessage, limits: RobotLimits,
     shape = kinematics.shape(follower.q_config_space)
     sender.send(
         message.seq, shape, camera_calibration, q=q, limits=limits,
-        recenter_count=input_mapping.recenter_count)
+        recenter_count=input_mapping.recenter_count, hud_ranges=hud_ranges)
 
 
 def _run_loop(args: argparse.Namespace, mailbox: Mailbox[InputMessage],
@@ -230,7 +232,7 @@ def run(args: argparse.Namespace, geometry_interval: float) -> None:
     if args.calibration_mode:
         recorder = SessionLimitRecorder(output_path=output_path)
         print(
-            "Using calibration mode: recording raw input excursions and joint observations; fixed virtual joint bounds remain active.",
+            "Using calibration mode: recording raw input excursions for sensitivity calibration; fixed virtual joint bounds remain active.",
             flush=True,
         )
     else:
@@ -261,11 +263,8 @@ def run(args: argparse.Namespace, geometry_interval: float) -> None:
         if sender is not None:
             sender.close()
         if recorder is not None:
-            if recorder._has_values:
-                recorder.append_to_history(history_path)
-                recorder.save_aggregated_history(history_path, output_path=output_path, method="median")
-            else:
-                recorder.save()
+            recorder.append_to_history(history_path)
+            recorder.save_aggregated_history(history_path, output_path=output_path, method="median")
 
 
 def main(argv: list[str] | None = None) -> int:

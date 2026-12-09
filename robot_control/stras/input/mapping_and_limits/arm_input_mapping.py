@@ -24,7 +24,12 @@ HAND_ROLL_GAIN = 1.0  # Equal radians of wrist twist produce equal RR/RL change.
 
 
 class ArmInputMapper:
-    """Track hand neutral poses and convert offsets into arm joint values."""
+    """Track neutral hand poses and map calibrated offsets to arm joint values.
+
+    Session calibration changes the bend and insertion full-scale values.
+    These scales control sensitivity only; output is always represented within
+    the fixed JointLimits passed to this mapper.
+    """
 
     def __init__(self, limits: JointLimits, calibration: InputCalibration | None = None):
         self._limits = limits
@@ -42,6 +47,34 @@ class ArmInputMapper:
     @property
     def diagnostics(self) -> dict[str, dict[str, float | bool | str]]:
         return {joint: details.copy() for joint, details in self._diagnostics.items()}
+
+    @property
+    def hud_ranges(self) -> dict[str, tuple[float, float, float]]:
+        """Return reachable q ranges and neutral q for the arm HUD joints."""
+        ranges: dict[str, tuple[float, float, float]] = {}
+        for joint in ("BL", "RL", "BR", "RR"):
+            index = QP_ORDER.index(joint)
+            ranges[joint] = (
+                float(self._limits.lower[index]),
+                float(self._limits.upper[index]),
+                0.0,
+            )
+        for joint in ("TL", "TR"):
+            index = QP_ORDER.index(joint)
+            home, travel = self._insertion_home_and_travel(index)
+            ranges[joint] = (home - travel, home + travel, home)
+        return ranges
+
+    def _insertion_home_and_travel(self, index: int) -> tuple[float, float]:
+        insertion_min = max(0.0, float(self._limits.lower[index]))
+        insertion_max = float(self._limits.upper[index])
+        insertion_home = min(max(ARM_INSERTION_HOME_MM, insertion_min), insertion_max)
+        insertion_travel = min(
+            ARM_INSERTION_TRAVEL_MM,
+            insertion_home - insertion_min,
+            insertion_max - insertion_home,
+        )
+        return insertion_home, insertion_travel
 
     def update(self, payload: Mapping, camera_yaw: float) -> dict[str, float]:
         if (isinstance(camera_yaw, bool)
@@ -149,14 +182,8 @@ class ArmInputMapper:
             # Away from the torso extends the instrument along the initial view axis.
             insertion_index = QP_ORDER.index(joints[2])
             insertion_offset = dx * forward_x + dz * forward_z
-            insertion_min = max(0.0, float(self._limits.lower[insertion_index]))
-            insertion_max = float(self._limits.upper[insertion_index])
-            insertion_home = min(max(ARM_INSERTION_HOME_MM, insertion_min), insertion_max)
-            insertion_travel = min(
-                ARM_INSERTION_TRAVEL_MM,
-                insertion_home - insertion_min,
-                insertion_max - insertion_home,
-            )
+            insertion_home, insertion_travel = self._insertion_home_and_travel(
+                insertion_index)
             insertion_full_scale = self._calibration.arm_insertion_full_scale_m[joints[2]]
             insertion_ratio_raw = insertion_offset / insertion_full_scale
             insertion_ratio = max(-1.0, min(1.0, insertion_ratio_raw))

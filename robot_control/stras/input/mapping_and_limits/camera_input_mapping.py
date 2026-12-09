@@ -14,7 +14,11 @@ from .mapping_math import (
 
 
 class CameraInputMapper:
-    """Map look direction to bending; leave endoscope insertion fixed."""
+    """Map head look direction to fixed endoscope limits with calibrated sensitivity.
+
+    Session calibration changes the angular full-scale values, not EBH/EBV/ER
+    joint bounds. Endoscope insertion remains fixed.
+    """
 
     def __init__(self, limits: JointLimits, calibration: InputCalibration | None = None):
         self._limits = limits

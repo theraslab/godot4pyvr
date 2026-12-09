@@ -92,7 +92,11 @@ def wrap_angle(angle: float) -> float:
 
 def scaled_offset(offset: float, full_scale: float,
                   lower: float, upper: float) -> float:
-    """Map a signed full-scale offset to the corresponding signed q bound."""
+    """Normalize an offset by full-scale input sensitivity and map it to q bounds.
+
+    The normalized ratio is clamped to [-1, 1]. Positive ratios use ``upper``;
+    negative ratios use ``abs(lower)``. Calibration cannot replace these bounds.
+    """
     full_scale = _validate_full_scale(full_scale, 0.0)
     ratio = max(-1.0, min(1.0, offset / full_scale))
     return ratio * (upper if ratio >= 0.0 else abs(lower))

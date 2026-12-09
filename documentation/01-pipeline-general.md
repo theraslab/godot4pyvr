@@ -30,7 +30,7 @@ flowchart LR
     REC -->|geometría disponible para mostrar| VIS[visualization: mesh_rendering]
     VIS -->|meshes y vista del endoscopio| USER[Usuario VR]
 
-    CALR[Modo calibration] -.->|observaciones de juntas y excursiones de input| RH[session_history.jsonl]
+    CALR[Modo calibration] -.->|excursiones máximas de input| RH[session_history.jsonl]
     RH -.->|resumen agregado por mediana| SL[session_limits.json]
     SL -.->|solo rangos de sensibilidad utilizables| IC[InputCalibration]
     IC -.->|escala de sensibilidad| MAP
@@ -88,15 +88,34 @@ Las poses suelen utilizarse como desplazamientos respecto de una referencia neut
 
 ## 5. Límites y procesamiento del input
 
-Antes de traducir repetidamente el movimiento XR, el runner carga dos niveles de configuración distintos. `RobotLimits.default()` define los intervalos fijos de la configuración virtual y no representa límites físicos de hardware. `InputCalibration` conserva una escala de sensibilidad por defecto y puede combinarla con rangos consolidados de sesiones cuando están disponibles.
+Antes de traducir repetidamente el movimiento XR, el runner carga dos niveles de configuración distintos. `RobotLimits.default()` define los intervalos fijos de la configuración virtual y no representa límites físicos de hardware. `InputCalibration` conserva una escala de sensibilidad por defecto y puede reemplazarla temporalmente con rangos consolidados de sesiones cuando están disponibles.
 
-La calibración separa dos preguntas. Los límites virtuales indican hasta dónde puede llegar la configuración del modelo; la calibración indica cuánto movimiento XR se necesita para alcanzarla. Por ello, una sesión calibrada puede ajustar sensibilidad sin ampliar ni reemplazar los límites fijos de las juntas.
+La calibración separa dos preguntas:
 
-En modo **calibration**, `SessionLimitRecorder` observa las juntas utilizadas y las excursiones de entrada. Al finalizar agrega una instantánea a `session_history.jsonl` y calcula con mediana un resumen consolidado en `session_limits.json`. En modo normal, el runner carga ese archivo si contiene rangos utilizables; en caso contrario conserva los valores por defecto. Para seguir este flujo, comienza en `limits.py`, continúa en `input_calibration.py` y `session_limits.py`, y finaliza consultando la carga hecha por `stras_vr_simulator.py`.
+- Los límites virtuales indican hasta dónde puede llegar cada configuración del modelo.
+- `input_ranges` indica cuánto movimiento XR se observó como máximo durante una sesión y determina cuánto movimiento se necesita para alcanzar el límite correspondiente.
+
+En modo **calibration**, `SessionLimitRecorder` observa las excursiones de entrada reportadas por el mapper. Para cada control conserva únicamente la magnitud máxima observada: distancia para flexión de brazos, desplazamiento absoluto para inserción y ángulo absoluto para EBH/EBV/ER. Al finalizar agrega una instantánea a `session_history.jsonl` y calcula con mediana un resumen consolidado en `session_limits.json`, con la forma:
+
+```json
+{
+  "input_ranges": {
+    "BR": {"max_distance_m": 0.2149},
+    "TR": {"max_abs_offset_m": 0.3093},
+    "EBH": {"max_abs_delta_rad": 0.2571}
+  }
+}
+```
+
+Al iniciar en modo normal, `InputCalibration.from_session_file()` convierte esos máximos en escalas full-scale calibradas. Cada escala se limita a entre un tercio y tres veces su escala por defecto. Por ejemplo, la flexión de brazos usa por defecto `0.15 m`, por lo que una escala calibrada queda entre `0.05 m` y `0.45 m`. El movimiento normalizado se calcula como `delta / calibrated_full_scale`, se limita a `[-1, 1]`, y se aplica al límite fijo correspondiente.
+
+Esto ajusta sensibilidad, no límites articulares. La sesión no puede ampliar un intervalo virtual ni reemplazar `RobotLimits.default()`. El clip final, junta a junta, sigue siendo una protección independiente en `ControllerToConfiguration`.
 
 El primer paso de procesamiento normaliza los datos que llegan desde las fuentes. Los controles accionables se llevan a escalas coherentes y los ejes firmados conservan su dirección. Esto evita que los detalles físicos de cada dispositivo condicionen directamente la configuración del modelo.
 
 A continuación, los desplazamientos y orientaciones neutrales se traducen a una configuración virtual de juntas. El clamping aplica los límites finales para que ningún grado de libertad exceda el intervalo válido del modelo. La normalización resuelve diferencias de escala; el clamping evita estados fuera de los límites de la simulación.
+
+Para seguir este flujo, comienza en `limits.py` y `input_calibration.py`, continúa en `session_limits.py` y los mappers de brazo/cámara, y finaliza consultando la carga hecha por `stras_vr_simulator.py`.
 
 **Dónde buscar:** límites y calibración en `robot_control/stras/input/mapping_and_limits/limits.py`, `input_calibration.py` y `session_limits.py`; mapeo compuesto en `input_mapping.py`; conversiones en `joint_mapping.py`.
 

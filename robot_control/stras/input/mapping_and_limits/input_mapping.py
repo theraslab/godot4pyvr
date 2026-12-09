@@ -39,12 +39,14 @@ class ControllerToConfiguration:
 
     The mapping is absolute, not velocity-integrated: each connected hand and
     the camera capture a neutral pose on their first frame. The hands' lateral
-    and vertical offsets jointly determine bend magnitude and direction; a
-    5 mm radial deadzone is rescaled to a 15 cm bend full scale. Arm
-    insertion starts at a 50 mm visible home pose with 20 mm of symmetric
-    travel on a 25 cm hand-motion full scale. Head translation is ignored;
-    looking left/right and up/down bends the endoscope horizontally/vertically,
-    while head roll controls endoscope roll. Combined bend is capped at
+    and vertical offsets jointly determine bend magnitude and direction. The
+    5 mm radial deadzone and 15 cm default bend full scale are rescaled by
+    session calibration before live input is mapped to fixed joint bounds.
+    Arm insertion starts at a 50 mm visible home pose with 20 mm of symmetric
+    travel on a 25 cm default hand-motion full scale, which may likewise be
+    bounded by session calibration. Head translation is ignored; looking
+    left/right and up/down bends the endoscope, while head roll controls roll.
+    Combined bend is capped at
     90 degrees so the endoscope stays forward-facing; insertion stays fixed.
     """
 
@@ -68,6 +70,11 @@ class ControllerToConfiguration:
     @property
     def last_diagnostics(self) -> dict[str, dict[str, float | bool | str]]:
         return {joint: details.copy() for joint, details in self._last_diagnostics.items()}
+
+    @property
+    def hud_ranges(self) -> dict[str, tuple[float, float, float]]:
+        """Reachable arm q ranges and neutral points used by the teleop HUD."""
+        return self._arm_mapper.hud_ranges
 
     def recenter(self, payload: Mapping) -> None:
         """Set both controllers and the head to their current poses as neutral."""

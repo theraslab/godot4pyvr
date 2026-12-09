@@ -73,8 +73,8 @@ python -m robot_control.stras_vr_simulator --debug-input --debug-interval 0.5
 
 ### Running modes
 
-- **Runtime**: default mode. Loads `session_limits.json` if present and does not modify the history.
-- **Calibration**: run `python -m robot_control.stras_vr_simulator --calibration-mode`. Logs the session to `session_history.jsonl` and rebuilds `session_limits.json`.
+- **Runtime**: default mode. Loads `session_limits.json` if present. Only `input_ranges` affects sensitivity; fixed virtual joint bounds remain unchanged, and the history is not modified.
+- **Calibration**: run `python -m robot_control.stras_vr_simulator --calibration-mode`. Records maximum input excursions, appends the session to `session_history.jsonl`, and rebuilds `session_limits.json`.
 
 Use calibration mode only to update measured ranges. Then, switch back to runtime mode.
 
@@ -167,8 +167,18 @@ Logs are saved as `input_debug_*.log`.
 ## Calibration
 
 - `session_history.jsonl`: cumulative history of calibrated sessions.
-- `session_limits.json`: consolidated limits used by the runtime.
-- Implementation: `robot_control/stras/input/mapping_and_limits/session_limits.py`.
+- `session_limits.json`: median of recorded `input_ranges`, used only for input sensitivity at runtime.
+- Implementation: `robot_control/stras/input/mapping_and_limits/session_limits.py` and `input_calibration.py`.
+
+Calibration mode records maximum input excursions. It stores only the maximum distance or absolute offset/angle needed to derive a full-scale sensitivity:
+
+- Hand bend: `max_distance_m`.
+- Arm insertion: `max_abs_offset_m`.
+- Head bend and yaw: `max_abs_delta_rad`.
+
+At startup, `InputCalibration.from_session_file()` loads these ranges and bounds each calibrated full scale between one third and three times its default value. The arm and camera mappers divide the live offset by that scale, clamp the normalized result to `[-1, 1]`, and then map it to fixed joint bounds.
+
+Thus, calibration changes controller sensitivity, not the virtual joint limits. Fixed limits remain defined by `RobotLimits.default()` and are still enforced by a final joint-by-joint clip.
 
 Calibration does not persist physical data or generate commands for hardware.
 

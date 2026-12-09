@@ -176,61 +176,23 @@ Hay dos conceptos separados:
 - **Límite articular:** rango permitido para un valor del modelo, definido por `RobotLimits.default()`.
 - **Escala de sensibilidad:** cuánto desplazamiento de mano o ángulo de cabeza hace falta para recorrer ese rango, definido por `InputCalibration`.
 
-La calibración de sesión puede modificar escalas de entrada, pero limita cada valor a entre un tercio y tres veces la escala por defecto. Solo consume los campos `input_ranges` de `session_limits.json`; unos campos `lower`/`upper` de observaciones no sustituyen por sí mismos los límites virtuales fijos.
+La calibración de sesión puede modificar escalas de entrada, pero limita cada valor a entre un tercio y tres veces la escala por defecto. Solo consume el campo `input_ranges` de `session_limits.json`; los límites virtuales fijos siguen definidos por `RobotLimits.default()`.
 
-En el mapper normal, la inserción de brazos se restringe además a un home y recorrido simétrico que caben dentro del intervalo, y `ET` está fijado en cero. En el camino de salida general se aplica el clip final junta por junta. Más tarde, el modelo `module_main` también limita internamente la inserción de cada brazo al intervalo físico de su primera sección (0 a su longitud configurada). Es una protección del modelo legado, no reemplaza los límites del mapper.
+Los máximos registrados tienen tres significados según el control:
 
-## 8. `module_main`: de las juntas a las posiciones y formas
+- `BR` y `BL` usan `max_distance_m`, la mayor distancia radial de cada mano desde su pose neutral.
+- `TR` y `TL` usan `max_abs_offset_m`, el mayor desplazamiento absoluto de inserción observado.
+- `EBH`, `EBV` y `ER` usan `max_abs_delta_rad`, el mayor ángulo absoluto observado desde la pose neutral.
 
-El paquete `module_main/model_utilities` aporta el modelo matemático heredado reutilizado por este proyecto. La fábrica de modelos crea:
+`InputCalibration.from_session_file()` convierte cada máximo al full-scale correspondiente. Por ejemplo, la escala por defecto de flexión de brazo es `0.15 m` y la observación puede acotarse a cualquier valor entre `0.05 m` y `0.45 m`. Los máximos no sustituyen límites de junta: sólo normalizan cuánto movimiento físico se convierte en una salida normalizada.
 
-- un `robot_model` derecho desde `robot_config_right.txt`;
-- un `robot_model` izquierdo desde `robot_config_left.txt`;
-- un modelo de dos curvaturas para el endoscopio desde `robot_config_endoscope.txt`;
-- un `StrasModel` que combina los tres.
+Para offsets firmados se usa:
 
-En las configuraciones actuales, cada brazo tiene secciones de 75, 18.5 y 15.8 mm; el endoscopio, de 60, 185 y 10 mm. La sección activa para flexión es la segunda (`active=0,1,0`). Las posiciones de canal de los brazos respecto al canal de cámara son laterales, con signo opuesto entre derecha e izquierda (±13.3 mm) y un desplazamiento vertical de 6.2 mm. Las transformaciones base también incluyen el desplazamiento longitudinal y la orientación nominal configurados.
+$$
+q = \operatorname{clip}\left(\frac{\text{offset}}{\text{full-scale calibrado}}, -1, 1\right)
+\times \text{limite fijo correspondiente}
+$$
 
-Para un brazo, `module_main` interpreta sus tres componentes de `q` como curvatura, orientación del plano y longitud de inserción. Calcula transformaciones de sección y su composición para encontrar la pose final y la forma. El endoscopio se calcula primero; su pose coloca los brazos en el marco móvil correspondiente. Esto significa que la posición final de la punta de un brazo depende de sus propias juntas **y** de la pose del endoscopio.
+En flexión de brazos se usa la distancia radial con una zona muerta de `5 mm`, para que movimientos pequeños no produzcan curvatura. La inserción usa un intervalo de home/travel fijo y aplica el ratio calibrado dentro de él. La cámara usa el delta angular calibrado contra los límites inferiores/superiores de EBH, EBV y ER.
 
-La clase `Kinematics` adapta esa API heredada: valida que `q` tenga diez elementos finitos, llama al cálculo de poses o de formas y devuelve copias protegidas de las matrices, jacobianos y puntos de las secciones. **No aplica límites articulares** por sí misma. Esos límites pertenecen a la capa de mapeo/`VirtualFollower`.
-
-En los resultados, una matriz homogénea expresa la pose (orientación y posición) de una punta. Las polilíneas o secciones describen la forma que Godot puede dibujar. `module_main` opera con longitudes en milímetros; la conversión de coordenadas necesaria para dibujar en la escena pertenece a la capa de visualización.
-
-## 9. Qué depende de qué
-
-- Mover una mano lateral o verticalmente cambia la magnitud y dirección de flexión de su brazo (`BR`/`BL` y `RR`/`RL`).
-- Cambiar la orientación de esa mano alrededor del eje local definido cambia `RR`/`RL`, incluso si la posición no cambia.
-- Mover una mano hacia delante o atrás cambia solo la inserción de su brazo (`TR`/`TL`) en el mapper actual.
-- Girar o inclinar la cabeza cambia `EBH`, `EBV` o `ER`; trasladar la cabeza no cambia `q`.
-- La pose del endoscopio afecta las posiciones globales de los dos brazos, porque sus formas se componen dentro del marco del endoscopio.
-- Cambiar los límites cambia el intervalo permitido; cambiar la calibración cambia la sensibilidad con que la entrada recorre ese intervalo.
-- La cinemática calcula la consecuencia geométrica de `q`; el renderizador decide cómo mostrar esa geometría, pero no cambia la entrada mapeada.
-
-## 10. Tras el cálculo: estado y visualización
-
-El runner elige el snapshot más reciente aceptado, calcula `q`, actualiza `VirtualFollower` y solicita a `Kinematics` la geometría. El flujo de salida transmite los puntos, secciones y poses al receptor de Godot, que los convierte en elementos visibles.
-
-Por tanto, si el resultado visual no coincide con lo esperado, conviene localizar primero la etapa:
-
-1. **La pose no llega o está congelada:** comprobar OpenXR, el snapshot y la recepción.
-2. **La pose llega, pero `q` no responde:** revisar neutral, ejes, zona muerta, escala de sensibilidad y mapeador correspondiente.
-3. **`q` responde, pero se detiene en un extremo:** revisar saturación, límites y clip final.
-4. **`q` parece correcto, pero la forma no:** revisar orden QP, unidades y los modelos/configuraciones de `module_main`.
-5. **La forma es correcta pero se ve mal colocada:** revisar transformación de coordenadas, anclaje y renderizado de Godot.
-
-Los diagnósticos de `ControllerToConfiguration` son especialmente útiles: muestran los desplazamientos proyectados, escala cruda/usada, zona muerta, saturación, límites y valores antes/después del clip.
-
-## Archivos principales para seguir el código
-
-- Orquestación y selección de ruta: [robot_control/stras_vr_simulator.py](robot_control/stras_vr_simulator.py)
-- Composición de mapeadores y clip final: [robot_control/stras/input/mapping_and_limits/input_mapping.py](robot_control/stras/input/mapping_and_limits/input_mapping.py)
-- Manos y brazos: [robot_control/stras/input/mapping_and_limits/arm_input_mapping.py](robot_control/stras/input/mapping_and_limits/arm_input_mapping.py)
-- Cabeza y endoscopio: [robot_control/stras/input/mapping_and_limits/camera_input_mapping.py](robot_control/stras/input/mapping_and_limits/camera_input_mapping.py)
-- Matemática compartida: [robot_control/stras/input/mapping_and_limits/mapping_math.py](robot_control/stras/input/mapping_and_limits/mapping_math.py)
-- Límites y sensibilidad: [robot_control/stras/input/mapping_and_limits/limits.py](robot_control/stras/input/mapping_and_limits/limits.py) y [robot_control/stras/input/mapping_and_limits/input_calibration.py](robot_control/stras/input/mapping_and_limits/input_calibration.py)
-- Entrada articular normalizada: [robot_control/stras/input/mapping_and_limits/joint_mapping.py](robot_control/stras/input/mapping_and_limits/joint_mapping.py)
-- Estado virtual y cinemática: [robot_control/stras/simulation/virtual_follower.py](robot_control/stras/simulation/virtual_follower.py) y [robot_control/stras/model/kinematics.py](robot_control/stras/model/kinematics.py)
-- Construcción del modelo: [robot_control/stras/model/model_factory.py](robot_control/stras/model/model_factory.py)
-- Modelo/configuración heredados: [module_main/model_utilities/robot_model.py](module_main/model_utilities/robot_model.py), [module_main/model_utilities/stras_model.py](module_main/model_utilities/stras_model.py), [module_main/model_utilities/robot_config_right.txt](module_main/model_utilities/robot_config_right.txt), [module_main/model_utilities/robot_config_left.txt](module_main/model_utilities/robot_config_left.txt) y [module_main/model_utilities/robot_config_endoscope.txt](module_main/model_utilities/robot_config_endoscope.txt)
-- Pruebas de mapeo y cinemática: [robot_control/tests/test_input_mapping.py](robot_control/tests/test_input_mapping.py) y [robot_control/tests/test_kinematics.py](robot_control/tests/test_kinematics.py)
+Por tanto, una escala mayor hace el control menos sensible y una escala menor hace el control más sensible. El clip final de cada junta y los límites del `VirtualFollower` siguen aplicándose después del mapeo.

@@ -107,8 +107,45 @@ def test_geometry_packet_includes_clamped_normalized_arm_hud_values():
     assert packet["hud"] == {
         "BL": 0.0, "RL": 0.5, "TL": 0.5,
         "BR": 0.5, "RR": 1.0, "TR": 0.5,
+        "reachable_ranges": {
+            joint: {"min": 0.0, "max": 1.0, "neutral": 0.5}
+            for joint in ("BL", "RL", "TL", "BR", "RR", "TR")
+        },
         "recenter_count": 0,
     }
+
+
+def test_geometry_packet_scales_insertion_hud_to_mapper_reachable_range():
+    limits = RobotLimits.default()
+    joint_limits = limits.virtual_cs
+    q = (joint_limits.lower + joint_limits.upper) / 2.0
+    shape = ShapeOutput((np.zeros((2, 3)),), (np.zeros((2, 3)),), np.eye(4))
+    packet = build_geometry_packet(
+        1, shape, q=q, limits=limits,
+        hud_ranges={"TL": (30.0, 70.0, 50.0)},
+    )
+
+    assert packet["hud"]["TL"] == pytest.approx((31.0 - 30.0) / 40.0)
+    assert packet["hud"]["reachable_ranges"]["TL"] == {
+        "min": 0.0, "max": 1.0, "neutral": 0.5,
+    }
+
+
+@pytest.mark.parametrize("joint", ["TL", "TR"])
+@pytest.mark.parametrize(("position", "expected"), [(30.0, 0.0), (50.0, 0.5), (70.0, 1.0)])
+def test_insertion_hud_marker_uses_full_reachable_range(joint, position, expected):
+    limits = RobotLimits.default()
+    joint_limits = limits.virtual_cs
+    q = np.zeros_like(joint_limits.lower)
+    q[joint_limits.labels.index(joint)] = position
+    shape = ShapeOutput((np.zeros((2, 3)),), (np.zeros((2, 3)),), np.eye(4))
+
+    packet = build_geometry_packet(
+        1, shape, q=q, limits=limits,
+        hud_ranges={joint: (30.0, 70.0, 50.0)},
+    )
+
+    assert packet["hud"][joint] == pytest.approx(expected)
 
 
 def test_geometry_packet_includes_calibrated_endoscope_camera():

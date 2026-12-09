@@ -20,8 +20,7 @@ from robot_control.stras.simulation.constants import QP_ORDER
 
 def test_session_joint_observations_do_not_replace_fixed_hard_limits(tmp_path, monkeypatch):
     (tmp_path / "session_limits.json").write_text(json.dumps({
-        "lower": {label: -0.001 for label in QP_ORDER},
-        "upper": {label: 0.001 for label in QP_ORDER},
+        "input_ranges": {"BR": {"max_distance_m": 0.02}},
     }), encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 
@@ -34,7 +33,7 @@ def test_session_joint_observations_do_not_replace_fixed_hard_limits(tmp_path, m
 
 def test_legacy_session_file_uses_default_input_sensitivity(tmp_path):
     path = tmp_path / "session_limits.json"
-    path.write_text(json.dumps({"lower": {}, "upper": {}}), encoding="utf-8")
+    path.write_text(json.dumps({}), encoding="utf-8")
 
     calibration = InputCalibration.from_session_file(path)
 
@@ -47,8 +46,6 @@ def test_legacy_session_file_uses_default_input_sensitivity(tmp_path):
 def test_session_input_ranges_calibrate_sensitivity_with_bounded_scales(tmp_path):
     path = tmp_path / "session_limits.json"
     path.write_text(json.dumps({
-        "lower": {"BR": -0.02},
-        "upper": {"BR": 0.02},
         "input_ranges": {
             "BR": {"max_distance_m": 0.075},
             "TR": {"max_abs_offset_m": 0.10},
@@ -82,3 +79,5 @@ def test_recorder_saves_raw_input_excursions_for_sensitivity_calibration():
         "TR": {"max_abs_offset_m": 0.12},
         "EBH": {"max_abs_delta_rad": 0.2},
     }
+    assert "lower" not in snapshot
+    assert "upper" not in snapshot
