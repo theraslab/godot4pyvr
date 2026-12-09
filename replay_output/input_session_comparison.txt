@@ -1,0 +1,6 @@
+Input recording comparison
+Recording: /home/raslab/Documents/godot/hello-world/input_session.jsonl
+Session limits: /home/raslab/Documents/godot/hello-world/session_limits.json
+Frames: 4224
+Maximum sent_q difference: 3.83375028662
+RMS sent_q difference: 0.444795261168

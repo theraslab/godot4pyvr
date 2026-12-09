@@ -182,6 +182,25 @@ Thus, calibration changes controller sensitivity, not the virtual joint limits. 
 
 Calibration does not persist physical data or generate commands for hardware.
 
+## Deterministic input recording
+
+Record one live UDP input session, then replay the exact frames against calibrated and default sensitivity entirely outside Godot:
+
+```bash
+conda activate pyvr
+bash scripts/record_input_session.sh input_session.jsonl 30
+bash scripts/replay_input_recording.sh input_session.jsonl session_limits.json replay_output
+```
+
+The replay writes JSON, text, and CSV reports in `replay_output`. The CSV contains one row per frame and joint, including mapped/sent values and absolute differences. Use `--duration 0` or omit the duration to record until Ctrl-C.
+
+Direct module usage is also available:
+
+```bash
+python -m robot_control.stras.input.input_recording record --output input_session.jsonl --duration 30
+python -m robot_control.stras.input.input_recording replay --recording input_session.jsonl --session-limits session_limits.json --csv-output comparison.csv
+```
+
 ## Testing
 
 From the repository root:
