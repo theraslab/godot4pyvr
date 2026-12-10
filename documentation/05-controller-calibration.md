@@ -1,5 +1,10 @@
 # Calibrate Controller Sensitivity
 
+## Index
+
+- [Start calibration](#start-calibration)
+- [Use the calibration](#use-the-calibration)
+
 Calibration is optional. It adjusts controller sensitivity to your normal movement range without changing the fixed virtual joint limits.
 
 Run WiVRn and Godot normally from the Quick Start. Only start the Python runner in calibration mode.

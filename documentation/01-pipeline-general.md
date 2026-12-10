@@ -1,5 +1,21 @@
 # Pipeline general del proyecto
 
+## Índice
+
+- [Visión general: arquitectura Server / Client](#visión-general-arquitectura-server--client)
+- [Recorrido resumido](#recorrido-resumido)
+- [1. Orquestador](#1-orquestador-punto-de-entrada-del-pipeline)
+- [2. OpenXR](#2-openxr)
+- [3. Godot](#3-godot)
+- [4. Controllers](#4-controllers-entrada)
+- [5. Límites y procesamiento del input](#5-límites-y-procesamiento-del-input)
+- [6. Entrada y salida](#6-entrada-y-salida-los-dos-ports)
+- [7. Virtual follower](#7-virtual-follower)
+- [8. Model factory](#8-model-factory)
+- [9. Kinematics](#9-kinematics)
+- [10. Geometría y visualización](#10-diferencia-entre-geometry-output-y-visualizationmesh_rendering)
+- [Glosario](#glosario)
+
 ## Visión general: arquitectura Server / Client
 
 Este proyecto es una simulación VR de STRAS, no una interfaz de control de un robot físico. Su objetivo es tomar el movimiento de la cabeza y los controllers, calcular qué configuración tendría el modelo virtual y mostrar su forma dentro de una escena Godot.
@@ -110,6 +126,29 @@ En modo **calibration**, `SessionLimitRecorder` observa las excursiones de entra
 Al iniciar en modo normal, `InputCalibration.from_session_file()` convierte esos máximos en escalas full-scale calibradas. Cada escala se limita a entre un tercio y tres veces su escala por defecto. Por ejemplo, la flexión de brazos usa por defecto `0.15 m`, por lo que una escala calibrada queda entre `0.05 m` y `0.45 m`. El movimiento normalizado se calcula como `delta / calibrated_full_scale`, se limita a `[-1, 1]`, y se aplica al límite fijo correspondiente.
 
 Esto ajusta sensibilidad, no límites articulares. La sesión no puede ampliar un intervalo virtual ni reemplazar `RobotLimits.default()`. El clip final, junta a junta, sigue siendo una protección independiente en `ControllerToConfiguration`.
+
+### Clamping de entrada y clipping final
+
+El pipeline usa dos protecciones consecutivas, que conviene no confundir:
+
+1. **Clamping durante el mapeo.** Las magnitudes y razones de entrada se limitan a una escala normalizada antes de transformar el movimiento en grados de libertad. Por ejemplo, `offset / full_scale` se limita a `[-1, 1]`, y una distancia radial mayor que la escala completa se satura a uno. Esto controla sensibilidad y evita que el cociente crezca sin límite.
+
+2. **Clipping final del vector.** Después de combinar brazo y cámara, `input_mapping.py` ejecuta:
+
+   ```python
+   sent_q = np.clip(mapped_q, self._limits.lower, self._limits.upper)
+   ```
+
+   Así, aunque un mapper calculase un valor fuera de su intervalo, `sent_q` conserva únicamente valores admitidos por `RobotLimits.default()`. Los diagnósticos permiten comparar `mapped_q` con `sent_q` mediante `final_limit_clipped`.
+
+Estas operaciones cumplen propósitos diferentes:
+
+- `clamping`: limita una razón intermedia o evita que una magnitud normalizada exceda `[-1, 1]`.
+- `clipping`: recorta el vector completo de configuraciones a los límites inferiores y superiores de cada junta.
+- `saturación`: término habitual para describir el clamp de magnitudes o ratios; no modifica el límite articular.
+- `zona muerta`: región deliberada que produce cero y no debe confundirse con el clipping final.
+
+La cadena completa es: dato XR → normalización respecto de la escala calibrada → clamp del ratio → cálculo de `q` dentro de los límites fijos → clip final del vector → `sent_q` al estado virtual.
 
 El primer paso de procesamiento normaliza los datos que llegan desde las fuentes. Los controles accionables se llevan a escalas coherentes y los ejes firmados conservan su dirección. Esto evita que los detalles físicos de cada dispositivo condicionen directamente la configuración del modelo.
 

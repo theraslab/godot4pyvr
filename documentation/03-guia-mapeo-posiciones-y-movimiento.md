@@ -1,5 +1,22 @@
 # Guía de posiciones, mapeo y movimiento virtual
 
+## Índice
+
+- [Para qué sirve esta guía](#para-qué-sirve-esta-guía)
+- [Mapa rápido de la pipeline](#mapa-rápido-de-la-pipeline)
+- [1. Qué datos entran y qué significa “posición”](#1-qué-datos-entran-y-qué-significa-posición)
+- [2. El vector `q`](#2-el-vector-q-los-grados-de-libertad)
+- [3. Selección de la ruta de entrada](#3-selección-de-la-ruta-de-entrada)
+- [4. Camera input mapping](#4-camera-input-mapping-cabeza-a-endoscopio)
+- [5. Arm input mapping](#5-arm-input-mapping-manos-a-los-seis-grados-de-libertad-de-los-brazos)
+  - [Flexión: `BR` / `BL`](#51-flexión-br--bl)
+  - [Orientación del plano y giro de muñeca](#52-orientación-del-plano-y-giro-de-muñeca-rr--rl)
+  - [Inserción: `TR` / `TL`](#53-inserción-de-brazo-tr--tl)
+- [6. Qué hace `mapping_math`](#6-qué-hace-mapping_math)
+  - [Normalización, clamping, clipping y saturación](#normalización-clamping-clipping-y-saturación)
+  - [Constantes y relación con la calibración](#constantes-de-sensibilidad-y-comportamiento-relevancia-e-influencia)
+- [7. Límites articulares y calibración](#7-límites-articulares-y-calibración-de-sensibilidad)
+
 ## Para qué sirve esta guía
 
 Esta guía recorre, en el orden en que ocurre, cómo una pose del headset o de una mano termina convertida en la forma visible de STRAS. Está pensada para quien se incorpora al proyecto y necesita entender qué representa cada valor, de qué depende y dónde se aplican los límites.
@@ -149,50 +166,158 @@ El valor se centra en una posición visible de 50 mm. El recorrido se limita por
 
 ### Normalización, clamping, clipping y saturación
 
-Estos términos suelen usarse como sinónimos de forma informal, pero en el código se refieren a etapas diferentes:
+Estos conceptos están relacionados, pero cumplen funciones distintas y aparecen en etapas consecutivas del procesamiento:
 
-- **Normalizar** es expresar un dato en una escala o forma estándar. Ejemplos: convertir el cuaternión a longitud uno; expresar una excursión como razón respecto a una escala completa; o aceptar explícitamente las entradas normalizadas `[0,1]` de la ruta `joints`. Normalizar no significa por sí mismo limitar los valores de `q`.
-- **Clamping / saturación** limita una magnitud durante un mapeo. Por ejemplo, una razón de movimiento mayor que 1 se usa como 1, de modo que un movimiento muy grande no exceda el máximo mapeado.
-- **Clipping** es el nombre de la operación final `numpy.clip` del mapper compuesto: fuerza cada componente del vector a quedar dentro de su límite inferior y superior, y produce `sent_q` a partir de `mapped_q`.
-- **Zona muerta** no es un límite articular: es una región de movimiento pequeño que deliberadamente produce cero.
+1. **Normalización:** convierte una excursión física o angular a una razón adimensional respecto de la escala completa.
+2. **Clamping/saturación de la escala:** limita las razones intermedias al intervalo normalizado que puede representar el mapper.
+3. **Clipping final:** vuelve a aplicar los límites reales de cada articulación al vector completo antes de enviarlo al modelo.
 
-La salida de diagnóstico permite comparar `mapped_q` (antes del clip final) y `sent_q` (después), así como ver si una junta fue saturada o recortada.
+#### 1. Normalizar y clamping durante el mapeo
+
+El _clamping_ mantiene un resultado dentro de límites conocidos antes de usarlo para calcular `q`. En Python se expresa habitualmente como:
+
+```python
+limited_value = max(minimum, min(maximum, value))
+```
+
+Por ejemplo, `scaled_offset()` normaliza un desplazamiento respecto de la escala y después limita el cociente:
+
+```python
+ratio = max(-1.0, min(1.0, offset / full_scale))
+```
+
+Así, el valor pasa a ser una proporción válida:
+
+- `-1.0` representa el límite negativo correspondiente.
+- `0.0` representa la posición neutral o sin movimiento.
+- `1.0` representa el límite positivo correspondiente.
+- `offset / full_scale = 2.0` se limita a `1.0`; no se permite que siga creciendo.
+
+Para flexión de brazo, `mapping_math.map_bend()` hace lo mismo con una magnitud entre cero y uno:
+
+```python
+magnitude = min(1.0, max(0.0,
+    (distance - DEADZONE_M) / (full_scale - DEADZONE_M)))
+```
+
+La zona muerta de 5 mm se descuenta primero. El resultado negativo se convierte en cero y cualquier resultado mayor que uno se convierte en uno. Esta saturación evita que movimientos mayores que la escala completa hagan crecer la curvatura, pero no cambia los límites del modelo.
+
+En inserción y cámara aparecen las mismas operaciones de clamping:
+
+- `arm_input_mapping.py` limita `insertion_ratio` a `[-1, 1]`.
+- `camera_input_mapping.py` limita `ratio_used` a `[-1, 1]`.
+- `mapping_math.py` limita el cociente de offsets firmados y magnitudes de flexión.
+
+En todos estos casos el término **clamp** describe que se limita una razón o magnitud intermedia derivada de la entrada.
+
+#### 2. Aplicación al límite fijo y clipping final
+
+Una vez calculado el vector de articulaciones, `input_mapping.py` ejecuta el clip final junta por junta:
+
+```python
+mapped_q = np.array([values[joint] for joint in QP_ORDER], dtype=np.float64)
+sent_q = np.clip(mapped_q, self._limits.lower, self._limits.upper)
+```
+
+Aquí `numpy.clip()` limita directamente cada componente de `mapped_q` al intervalo correspondiente de `self._limits.lower` y `self._limits.upper`. El resultado se guarda como `sent_q` y es el vector que continúa hacia el estado virtual.
+
+Por ejemplo, si `mapped_q` contiene `BR = 0.90` pero el límite superior de `BR` es `0.80`, el clip final devuelve:
+
+```text
+mapped_q[BR] = 0.90
+sent_q[BR]   = 0.80
+```
+
+Este recorte protege el vector completo frente a errores del mapeo, desbordamientos, cambios futuros de mappers o incompatibilidades entre fuentes de entrada. Es independiente de la calibración de sensibilidad:
+
+- La calibración puede hacer que el usuario llegue antes o después al extremo normalizado.
+- El clipping final impide que el resultado enviado exceda el intervalo virtual fijo.
+
+#### 3. Secuencia completa de ejemplo
+
+Supongamos una mano a `0.30 m` de su posición neutral:
+
+1. La escala completa predeterminada de flexión es `ARM_BEND_FULL_SCALE_M = 0.15 m`.
+2. Con una zona muerta de `0.005 m`, el ratio de ejemplo se calcula y se limita a `1.0`; una vez alcanzada la escala completa, no crece más.
+3. El ratio positivo se multiplica por el límite fijo positivo de la junta.
+4. `numpy.clip()` verifica una última vez todos los límites superiores e inferiores.
+
+La calibración puede reemplazar `0.15 m` por una escala observada, por ejemplo `0.2129 m`, siempre dentro del intervalo permitido entre `1/3` y `3` veces el valor predeterminado. Esto cambia cuándo se alcanza el ratio `1.0`, pero no cambia el límite fijo usado por el paso final.
+
+#### 4. Diagnóstico y saturación combinada
+
+La salida de diagnóstico permite distinguir cada protección:
+
+- `scale_ratio_raw`: razón antes del clamp intermedio.
+- `scale_ratio_used`: razón después del clamp intermedio.
+- `saturated`: indica que la razón superó su intervalo normalizado.
+- `mapped_q`: resultado antes del clip final.
+- `sent_q`: resultado después del clip final.
+- `final_limit_clipped`: indica si el vector tuvo que recortarse por un límite articular.
+
+También puede existir un límite adicional combinado, como el que mantiene acotada la curvatura diagonal conjunta de `EBH` y `EBV`. Este paso limita ambas juntas como un vector combinado y no sustituye al clip final de `RobotLimits.default()`.
+
+En resumen: **clamping normaliza y satura las entradas intermedias; clipping protege el vector final de configuración frente a los límites articulares y produce `sent_q`**.
+
+### Constantes de sensibilidad y comportamiento: relevancia e influencia
+
+Las constantes de `mapping_math.py` no representan límites del robot. Determinan cómo se interpreta el movimiento XR y cuándo una entrada normalizada alcanza el límite fijo de una junta:
+
+| Constante | Valor por defecto | Influencia sobre el control | Relación con la calibración |
+|---|---:|---|---|
+| `ARM_BEND_FULL_SCALE_M` | `0.15 m` | Define cuánto movimiento radial de la mano produce flexión máxima. Un valor menor hace que la flexión crezca más rápido; uno mayor exige más movimiento físico. Se aplica a `BR` y `BL`, separados por mano. | Puede reemplazarse con `max_distance_m` observado. El resultado se limita entre `0.05 m` y `0.45 m`, sin cambiar el límite fijo de curvatura. |
+| `ARM_INSERTION_FULL_SCALE_M` | `0.25 m` | Define cuánto desplazamiento frontal/retrasado produce el recorrido completo de inserción configurado alrededor de la posición home. Controla velocidad de inserción/retracción de `TR` y `TL`. | Puede reemplazarse con `max_abs_offset_m`. El valor permitido queda entre `0.0833 m` y `0.75 m`, pero el recorrido sigue limitado a 30–70 mm. |
+| `DEADZONE_M` | `0.005 m` | Ignora movimientos radiales pequeños de las manos. Al aumentarla se pierden movimientos pequeños deliberadamente; al reducirla aumentan vibraciones o pequeñas deriva pueden generar curvatura. No afecta al cálculo de la cámara. | No es recalibrada por `session_limits.json`; debe ajustarse como configuración fija. |
+| `WRIST_DEADZONE_RAD` | `1°` | Ignora giros pequeños de muñeca antes de modificar `RR`/`RL`. Una zona más grande reduce ruido, pero puede retrasar la respuesta inicial. | No participa actualmente en `input_ranges` ni es modificada por la calibración de sesión. |
+| `HEAD_BEND_FULL_SCALE_RAD` | `π/4`, 45° | Define cuánto giro/pitch de cabeza alcanza el máximo normalizado de `EBH` y `EBV`. Una escala menor aumenta la sensibilidad angular. | Puede reemplazarse por `EBH.max_abs_delta_rad` o `EBV.max_abs_delta_rad`, dentro de `π/12` y `3π/4`; no modifica los límites virtuales de curvatura. |
+| `YAW_FULL_SCALE_RAD` | `π/2`, 90° | Define cuánto roll/angular cambio alcanza el máximo normalizado de `ER`. Es independiente de la escala usada para la flexión del endoscopio. | Puede reemplazarse por `ER.max_abs_delta_rad`, dentro de `π/6` y `3π/2`; no cambia el límite fijo de ER. |
+| `ARM_INSERTION_HOME_MM` | `50 mm` | Define el centro visible del recorrido de inserción. Cambiarlo desplaza la posición neutral del instrumento dentro de los límites físicos virtuales disponibles. | No se recalibra desde `session_limits.json`. |
+| `ARM_INSERTION_TRAVEL_MM` | `20 mm` | Define la excursión máxima simétrica alrededor de home: con los valores actuales, se espera un intervalo aproximado de 30–70 mm. Cambiarlo modifica directamente el recorrido mecánico virtual representado. | No se recalibra; en los tests y la configuración actual se combina con los límites inferior/superior disponibles. |
+
+La influencia práctica sigue esta cadena:
+
+$$
+\text{movimiento XR observado}
+\rightarrow
+\text{constante predeterminada o escalada por calibración}
+\rightarrow
+\text{razón normalizada}
+\rightarrow
+\text{límites fijos de la junta}
+\rightarrow
+\text{clip final}
+$$
+
+Por tanto:
+
+- Cambiar una escala predeterminada altera cuándo se alcanza la salida máxima, es decir, altera la **sensibilidad**.
+- Cambiar una zona muerta altera qué movimientos se consideran cero.
+- Cambiar home o travel altera directamente la posición o el recorrido representado de la inserción.
+- Cambiar un límite de `RobotLimits.default()` altera el máximo/mínimo articular, no la sensibilidad.
+- La calibración puede sustituir escalas de sensibilidad, pero no puede ampliar los límites articulares ni una zona muerta.
+
+Estas constantes deben interpretarse junto con `InputCalibration.from_session_file()`: sus valores predeterminados son el punto inicial, mientras `session_limits.json` proporciona el movimiento XR observado en una sesión. El límite final de $1/3$ a $3\times$ evita que la calibración haga el control extremadamente sensible o demasiado lento.
 
 ## 7. Límites articulares y calibración de sensibilidad
 
-Los límites por defecto son intervalos del **modelo virtual**:
+Los límites articulares son el rango físico de movimiento de cada junta. La calibración de sensibilidad adapta el mapeo a las características y preferencias del usuario, modificando cómo se interpretan los movimientos XR.
 
-| Juntas | Límite inferior | Límite superior |
-|---|---:|---:|
-| `BR`, `BL` | $-\pi/(2\cdot18.5)$ mm⁻¹ | $+\pi/(2\cdot18.5)$ mm⁻¹ |
-| `RR`, `RL` | −160° | +160° |
-| `TR`, `TL` | −10 mm | 72 mm |
-| `EBV`, `EBH` | $-\pi/(2\cdot185)$ mm⁻¹ | $+\pi/(2\cdot185)$ mm⁻¹ |
-| `ER` | −90° | +90° |
-| `ET` | −100 mm | 95 mm |
+### 7.1 Límites articulares
 
-Hay dos conceptos separados:
+Los límites articulares se definen en `RobotLimits.default()` y se aplican en el clip final. Cada junta tiene un límite inferior y uno superior. Por ejemplo, si `BR` tiene un límite inferior de `0.1` y uno superior de `0.8`, el clip final asegura que:
 
-- **Límite articular:** rango permitido para un valor del modelo, definido por `RobotLimits.default()`.
-- **Escala de sensibilidad:** cuánto desplazamiento de mano o ángulo de cabeza hace falta para recorrer ese rango, definido por `InputCalibration`.
+```text
+sent_q[BR] está siempre entre 0.1 y 0.8
+```
 
-La calibración de sesión puede modificar escalas de entrada, pero limita cada valor a entre un tercio y tres veces la escala por defecto. Solo consume el campo `input_ranges` de `session_limits.json`; los límites virtuales fijos siguen definidos por `RobotLimits.default()`.
+Estos límites son independientes de la calibración y deben ser siempre respetados.
 
-Los máximos registrados tienen tres significados según el control:
+### 7.2 Calibración de sensibilidad
 
-- `BR` y `BL` usan `max_distance_m`, la mayor distancia radial de cada mano desde su pose neutral.
-- `TR` y `TL` usan `max_abs_offset_m`, el mayor desplazamiento absoluto de inserción observado.
-- `EBH`, `EBV` y `ER` usan `max_abs_delta_rad`, el mayor ángulo absoluto observado desde la pose neutral.
+La calibración de sensibilidad se configura en `session_limits.json`. Este archivo puede contener:
 
-`InputCalibration.from_session_file()` convierte cada máximo al full-scale correspondiente. Por ejemplo, la escala por defecto de flexión de brazo es `0.15 m` y la observación puede acotarse a cualquier valor entre `0.05 m` y `0.45 m`. Los máximos no sustituyen límites de junta: sólo normalizan cuánto movimiento físico se convierte en una salida normalizada.
+- `max_distance_m`: distancia máxima observada para la flexión de brazo, usada para ajustar `ARM_BEND_FULL_SCALE_M`.
+- `max_abs_offset_m`: desplazamiento máximo absoluto observado para la inserción, usado para ajustar `ARM_INSERTION_FULL_SCALE_M`.
+- `EBH.max_abs_delta_rad`, `EBV.max_abs_delta_rad`, `ER.max_abs_delta_rad`: límites angulares máximos observados para la cabeza y el endoscopio.
 
-Para offsets firmados se usa:
-
-$$
-q = \operatorname{clip}\left(\frac{\text{offset}}{\text{full-scale calibrado}}, -1, 1\right)
-\times \text{limite fijo correspondiente}
-$$
-
-En flexión de brazos se usa la distancia radial con una zona muerta de `5 mm`, para que movimientos pequeños no produzcan curvatura. La inserción usa un intervalo de home/travel fijo y aplica el ratio calibrado dentro de él. La cámara usa el delta angular calibrado contra los límites inferiores/superiores de EBH, EBV y ER.
-
-Por tanto, una escala mayor hace el control menos sensible y una escala menor hace el control más sensible. El clip final de cada junta y los límites del `VirtualFollower` siguen aplicándose después del mapeo.
+La calibración no puede cambiar los límites articulares, pero sí puede ajustar las escalas de sensibilidad para que coincidan mejor con las capacidades y preferencias del usuario.

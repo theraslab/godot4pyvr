@@ -1,5 +1,16 @@
 # STRAS Kinematics Match Report
 
+## Index
+
+- [1. Joint configuration ordering](#1-joint-configuration-ordering)
+- [2. Separation of endoscope, right arm, and left arm kinematics](#2-separation-of-endoscope-right-arm-and-left-arm-kinematics)
+- [3. Endoscope-first composition of arm poses](#3-endoscope-first-composition-of-arm-poses)
+- [4. World- and endoscope-frame pose accessors](#4-world--and-endoscope-frame-pose-accessors)
+- [5. Jacobian structure](#5-jacobian-structure-consistent-with-the-generalized-optimization-formulation)
+- [6. Model-level validation](#6-model-level-validation-already-present-in-the-repository)
+- [7. Overall conclusion](#7-overall-conclusion)
+- [Verification](#verification)
+
 This report lists the aspects of the implementation that match the STRAS description in the paper and the corresponding code locations.
 
 ## 1. Joint configuration ordering

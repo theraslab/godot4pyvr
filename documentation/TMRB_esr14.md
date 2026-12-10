@@ -1,5 +1,24 @@
 # A semi-autonomous control mode for flexible steerable intraluminal platforms
 
+## Table of contents
+
+- [Abstract](#abstract)
+- [I. Introduction](#i-introduction)
+- [II. STRAS Platform](#ii-stras-platform)
+- [III. Problem Statement](#iii-problem-statement)
+- [IV. Semi-Autonomous Control](#iv-semi-autonomous-control)
+  - [A. Overview of the approach](#a-overview-of-the-approach)
+  - [B. Formulation of the control problems as objectives](#b-formulation-of-the-control-problems-as-objectives)
+  - [C. Optimization-Based High Level Control](#c-optimization-based-high-level-control)
+- [V. Experiments](#v-experiments)
+  - [A. Experimental setup](#a-experimental-setup)
+  - [B. Experimental task](#b-experimental-task)
+  - [C. Protocol](#c-protocol)
+- [VI. Results](#vi-results)
+- [VII. Discussion](#vii-discussion)
+- [VIII. Conclusions and Future Work](#viii-conclusions-and-future-work)
+- [References](#references)
+
 **Fernando Gonzalez-Herrera**<sup>1,2,\*</sup>, **Florent Nageotte**<sup>2</sup>, **Philippe Zanne**<sup>2</sup>, **Gianni Borghesan**<sup>3,4</sup>, **Michel de Mathelin**<sup>2</sup>, **Emmanuel Vander Poorten**<sup>3</sup> and **Benoit Rosa**<sup>2</sup>
 
 *IEEE Transactions on Medical Robotics and Bionics, Vol. XX, No. XX, December 2023*

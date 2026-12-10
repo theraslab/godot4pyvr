@@ -1,5 +1,19 @@
 # Guía de navegación de `robot_control`
 
+## Índice
+
+- [Mapa de carpetas](#mapa-de-carpetas)
+- [Responsabilidad de cada nivel](#responsabilidad-de-cada-nivel)
+  - [Raíz de `robot_control`](#raíz-de-robot_control)
+  - [`stras/`](#stras)
+  - [`stras/input/`](#strasinput)
+  - [`stras/simulation/`](#strassimulation)
+  - [`stras/model/`](#strasmodel)
+  - [`stras/geometry_output/`](#strasgeometry_output)
+  - [`stras/visualization/`](#strasvisualization)
+- [Recorrido de un cuadro](#recorrido-de-un-cuadro)
+- [¿Dónde empiezo si quiero cambiar…?](#dónde-empiezo-si-quiero-cambiar)
+
 Este documento sirve para ubicar rápidamente el código que conviene modificar al cambiar una parte importante del flujo de simulación STRAS/VR. Se describen las carpetas y los módulos de producción bajo `robot_control`; **la carpeta `tests/` queda fuera del alcance de esta guía**.
 
 ## Mapa de carpetas

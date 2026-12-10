@@ -1,5 +1,21 @@
 # Godot: archivos, cámara, mundo, luces y geometría visual
 
+## Índice
+
+- [1. Inventario de archivos relevantes](#1-inventario-de-archivos-relevantes)
+- [2. Escena principal y jerarquía](#2-escena-principal-y-jerarquía)
+- [3. Mundo, sistema de coordenadas y anclaje](#3-mundo-sistema-de-coordenadas-y-anclaje)
+- [4. Cámara XR y cámara del endoscopio](#4-cámara-xr-y-cámara-del-endoscopio)
+- [5. Luces existentes](#5-luces-existentes)
+- [6. Lumen, tubo y curvatura](#6-lumen-tubo-y-curvatura)
+- [7. Geometría de brazos y endoscopio](#7-geometría-de-brazos-y-endoscopio)
+- [8. Flujo completo de datos](#8-flujo-completo-de-datos)
+- [9. Calibraciones](#9-calibraciones)
+  - [Calibración óptica de cámara](#calibración-óptica-de-cámara)
+  - [Calibración de entrada VR](#calibración-de-entrada-vr)
+- [10. Archivos que suelen modificarse](#10-archivos-que-suelen-modificarse)
+- [11. Estado visible en la escena](#11-estado-visible-en-la-escena)
+
 Este documento describe la implementación actual de la parte Godot del proyecto. La visualización es una simulación local: Godot recibe geometría por UDP desde el proceso Python y no controla directamente hardware del robot.
 
 ## 1. Inventario de archivos relevantes

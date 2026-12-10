@@ -5,16 +5,33 @@ import math
 from typing import Mapping
 
 CAMERA_POSITION_FULL_SCALE_M = 0.1
+# Default input sensitivity: these scales determine how much physical XR movement
+# or head angle is required to reach the normalized full-scale input (-1 or 1).
+# They do not change the fixed virtual joint limits.
+
+
+# ARM_INSERTION_FULL_SCALE_M: 25 cm of controller movement forward/backward
+# corresponds to the full insertion-travel mapping around the fixed home position.
 ARM_INSERTION_FULL_SCALE_M = 0.25
+# ARM_BEND_FULL_SCALE_M: 15 cm of radial controller movement corresponds to
+# reaching the fixed bend limit for BR/BL.
 ARM_BEND_FULL_SCALE_M = 0.15
 # At the current endoscope calibration, straight-arm insertions from 30–70 mm
 # keep both distal arms inside the floating viewport.
 ARM_INSERTION_HOME_MM = 50.0
 ARM_INSERTION_TRAVEL_MM = 20.0
+# Movements below this radial distance are ignored for arm bend mapping.
 DEADZONE_M = 0.005
 WRIST_DEADZONE_RAD = math.radians(1.0)
+# Default camera sensitivity: EBH/EBV reach full-scale mapping after 45 degrees
+# of head-angle change, while ER reaches it after 90 degrees.
 YAW_FULL_SCALE_RAD = math.pi / 2.0
 HEAD_BEND_FULL_SCALE_RAD = math.pi / 4.0
+
+# Calibration may replace these default scales using input_ranges in
+# session_limits.json. The calibrated value is bounded to 1/3 through 3 times
+# its corresponding default, and still only controls sensitivity; the model's
+# fixed RobotLimits remain unchanged.
 
 
 def _validate_full_scale(full_scale: float, minimum: float) -> float:

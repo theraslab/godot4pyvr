@@ -1,5 +1,12 @@
 # Dead-Code and Cleanup Candidates
 
+## Index
+
+- [High-confidence cleanup](#high-confidence-cleanup)
+- [Legacy module to investigate](#legacy-module-to-investigate)
+- [Items that are not dead code](#items-that-are-not-dead-code)
+- [Review procedure](#review-procedure)
+
 This document records cleanup candidates found during a static review on 2026-12-10. These items are not confirmed bugs. They should be verified against future refactors, external scripts, and runtime integrations before removal.
 
 ## High-confidence cleanup
