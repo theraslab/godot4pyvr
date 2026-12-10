@@ -1,0 +1,25 @@
+{
+  "input_ranges": {
+    "BL": {
+      "max_distance_m": 0.21288661047842136
+    },
+    "BR": {
+      "max_distance_m": 0.21495526609640786
+    },
+    "EBH": {
+      "max_abs_delta_rad": 0.2570986105129123
+    },
+    "EBV": {
+      "max_abs_delta_rad": 0.9172421693801898
+    },
+    "ER": {
+      "max_abs_delta_rad": 0.24908874183893204
+    },
+    "TL": {
+      "max_abs_offset_m": 0.27786661692549236
+    },
+    "TR": {
+      "max_abs_offset_m": 0.30928866020364726
+    }
+  }
+}

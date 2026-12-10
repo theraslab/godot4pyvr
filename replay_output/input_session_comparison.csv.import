@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://b5p3yxo8eg0xj"
+
+[deps]
+
+files=["res://replay_output/input_session_comparison.received.translation", "res://replay_output/input_session_comparison.joint.translation", "res://replay_output/input_session_comparison.calibrated.translation", "res://replay_output/input_session_comparison.calibrated.translation", "res://replay_output/input_session_comparison.default.translation", "res://replay_output/input_session_comparison.default.translation", "res://replay_output/input_session_comparison.sent.translation", "res://replay_output/input_session_comparison.calibrated.translation", "res://replay_output/input_session_comparison.default.translation"]
+
+source_file="res://replay_output/input_session_comparison.csv"
+dest_files=["res://replay_output/input_session_comparison.received.translation", "res://replay_output/input_session_comparison.joint.translation", "res://replay_output/input_session_comparison.calibrated.translation", "res://replay_output/input_session_comparison.calibrated.translation", "res://replay_output/input_session_comparison.default.translation", "res://replay_output/input_session_comparison.default.translation", "res://replay_output/input_session_comparison.sent.translation", "res://replay_output/input_session_comparison.calibrated.translation", "res://replay_output/input_session_comparison.default.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true
