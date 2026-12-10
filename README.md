@@ -26,6 +26,7 @@ flowchart LR
 - [Controller calibration](documentation/05-controller-calibration.md)
 - [Test without VR](documentation/06-testing-without-vr.md)
 - [Automated testing](documentation/07-testing.md)
+- [Dead-code and cleanup candidates](documentation/08-dead-code-candidates.md)
 
 
 ## Requirements
